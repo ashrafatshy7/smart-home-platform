@@ -108,6 +108,26 @@ function claimFailure(e: unknown): FailureCode {
   return 'claim_failed';
 }
 
+// The device may still be busy right after joining the network, and Wi-Fi may need a
+// moment. That is no reason to give up: only a real refusal is.
+const RETRY_FOR_MS = 40000;
+const RETRY_PAUSE_MS = 1000;
+const TRY_AGAIN = ['busy', 'nonce_expired', 'offline', 'timeout', 'closed', 'disconnected'];
+
+async function patiently<T>(signal: AbortSignal, fn: () => Promise<T>, refused: (e: unknown) => boolean): Promise<T> {
+  const until = Date.now() + RETRY_FOR_MS;
+  for (;;) {
+    try {
+      return await fn();
+    } catch (e) {
+      const code = (e as { code?: unknown })?.code;
+      const again = !refused(e) && (typeof code !== 'string' || TRY_AGAIN.includes(code));
+      if (!again || signal.aborted || Date.now() + RETRY_PAUSE_MS > until) throw e;
+      await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
+    }
+  }
+}
+
 async function step<T>(stage: Stage, emit: (e: StageEvent) => void, signal: AbortSignal, fn: () => Promise<T>, fail: (e: unknown) => FailureCode): Promise<T> {
   if (signal.aborted) throw new FlowError('cancelled', stage);
   emit({ stage, status: 'active' });
@@ -145,8 +165,8 @@ function bySession(p: FlowParams): Pairing {
 async function finish(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent) => void, signal: AbortSignal, hints: string[], how: Pairing): Promise<FlowResult> {
   const found = await step('locate', emit, signal, () => deps.locate(how.match, hints, signal, LOCATE_TIMEOUT_MS), () => 'device_not_found');
   const deviceId = found.info.deviceId;
-  const clientKey = await step('claim', emit, signal, () => deps.claim(found.host, deviceId, how.claimKey(deviceId), p), claimFailure);
-  const state = await step('connect', emit, signal, () => deps.connect(found.host, deviceId, p.clientId, clientKey), () => 'connect_failed');
+  const clientKey = await step('claim', emit, signal, () => patiently(signal, () => deps.claim(found.host, deviceId, how.claimKey(deviceId), p), (e) => claimFailure(e) !== 'claim_failed'), claimFailure);
+  const state = await step('connect', emit, signal, () => patiently(signal, () => deps.connect(found.host, deviceId, p.clientId, clientKey), () => false), () => 'connect_failed');
   return { host: found.host, info: found.info, clientKey, state };
 }
 

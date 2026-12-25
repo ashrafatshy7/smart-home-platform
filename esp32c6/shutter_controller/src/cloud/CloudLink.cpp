@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../core/Log.h"
+#include "../core/Tasks.h"
 #include "../core/System.h"
 #include "../core/Version.h"
 #include "../identity/DeviceIdentity.h"
@@ -20,7 +21,6 @@ namespace {
 constexpr const char* kTag = "cloud";
 constexpr const char* kNamespace = "sc_cloud";
 constexpr uint32_t kTaskStack = 10240;  // TLS handshake
-constexpr UBaseType_t kTaskPriority = 1;  // like the main loop, which must keep running (MqttService.cpp)
 constexpr int kHttpTimeoutMs = 15000;
 constexpr size_t kMaxAnswer = 1024;
 constexpr uint32_t kRestartMs = 1500;  // time for the app to hear that it worked
@@ -76,7 +76,7 @@ bool CloudLink::bind(const char* token, const char*& error) {
                      kShutterCount, kFirmwareVersion);
   memset(key, 0, sizeof(key));
   serializeJson(doc, job->request);
-  if (xTaskCreate(task, "cloud_bind", kTaskStack, job, kTaskPriority, nullptr) != pdPASS) {
+  if (xTaskCreate(task, "cloud_bind", kTaskStack, job, kTlsPriority, nullptr) != pdPASS) {
     delete job;
     return error = "no_memory", false;
   }

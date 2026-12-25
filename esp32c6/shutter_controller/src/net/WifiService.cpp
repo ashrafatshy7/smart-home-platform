@@ -27,6 +27,7 @@ constexpr const char* kTag = "wifi";
 constexpr UBaseType_t kEventDepth = 12;
 constexpr uint32_t kStopWaitMs = 4000;  // closing AP mode takes about 1 s
 constexpr uint32_t kProvConnAttempts = 3;
+constexpr uint32_t kQuietMs = 20000;  // settingUp() goes on this long after EZ or AP mode
 
 network_prov_security2_params_t gSec2{};
 
@@ -344,6 +345,9 @@ void WifiService::loop(uint32_t nowMs) {
     else
       SC_LOGI(kTag, "State %s", toString(fsm_.state()));
   }
+
+  if (fsm_.provisioning()) quietUntilMs_ = (nowMs + kQuietMs) | 1u;
+  else if (quietUntilMs_ && timeReached(nowMs, quietUntilMs_)) quietUntilMs_ = 0;
 
   const bool isConnected = connected();
   if (isConnected && !wasConnected_) {

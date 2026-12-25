@@ -26,6 +26,7 @@ namespace sc {
 namespace {
 constexpr const char* kTag = "api";
 constexpr uint32_t kClaimNonceTtlMs = 60000;
+constexpr uint32_t kClaimRepeatMs = 60000;
 constexpr uint32_t kHandshakeTimeoutMs = 10000;
 // A signed-in app that sends nothing for this long is gone (phone asleep, out of
 // Wi-Fi, app killed) without having closed its socket. The app pings every 15 s.
@@ -126,6 +127,8 @@ bool LocalApi::claimAllowed() const {
   return ctx_.clients->count() == 0 || ctx_.wifi->pairingOpen();
 }
 
+bool LocalApi::claimRepeatable(uint32_t nowMs) const { return repeatClient_[0] && !timeReached(nowMs, repeatUntilMs_); }
+
 bool LocalApi::authLocked(uint32_t nowMs) const { return lockedUntilMs_ && !timeReached(nowMs, lockedUntilMs_); }
 
 void LocalApi::noteAuthFailure(uint32_t nowMs) {
@@ -186,7 +189,7 @@ void LocalApi::claimChallenge(BridgeJob& j) {
     j.out = error("too_many_attempts");
     return;
   }
-  if (!claimAllowed()) {
+  if (!claimAllowed() && !claimRepeatable(now)) {
     j.status = 403;
     j.out = error("pairing_closed");
     return;
@@ -208,7 +211,8 @@ void LocalApi::claim(BridgeJob& j) {
     j.out = error("too_many_attempts");
     return;
   }
-  if (!claimAllowed()) {
+  const bool allowed = claimAllowed();
+  if (!allowed && !claimRepeatable(now)) {
     j.status = 403;
     j.out = error("pairing_closed");
     return;
@@ -238,6 +242,12 @@ void LocalApi::claim(BridgeJob& j) {
     j.out = error("nonce_expired");
     return;
   }
+  const bool repeated = claimRepeatable(now) && !strcmp(clientId, repeatClient_);
+  if (!allowed && !repeated) {
+    j.status = 403;
+    j.out = error("pairing_closed");
+    return;
+  }
   const char* deviceId = ctx_.identity->deviceId();
   // Either the setup code (AP mode, typed device ID + code) or the app's own
   // EZ-mode session bytes (no code) prove the right to pair. The session key only
@@ -249,7 +259,8 @@ void LocalApi::claim(BridgeJob& j) {
   bool viaSession = false;
   if (!proto::macEquals(expected, proof)) {
     const char* ps = ctx_.wifi->provisioningSession();
-    if (ps[0] && ctx_.wifi->pairingOpen()) {
+    if (!ps[0] || !ctx_.wifi->pairingOpen()) ps = repeated ? repeatSession_ : "";
+    if (ps[0]) {
       derive(ps, deviceId, "ez-claim-key", sessionKey);
       proto::claimProof(sessionKey, deviceId, clientId, nonce, cnonce, expected);
       viaSession = proto::macEquals(expected, proof);
@@ -271,7 +282,17 @@ void LocalApi::claim(BridgeJob& j) {
   proto::claimedProof(key, deviceId, cnonce, reply);
   memset(key, 0, sizeof(key));
   memset(sessionKey, 0, sizeof(sessionKey));
-  if (viaSession) ctx_.wifi->clearProvisioningSession();  // one pairing per EZ mode
+  if (viaSession) {
+    // One pairing per EZ mode; this app keeps the session for a repeated claim.
+    if (const char* ps = ctx_.wifi->provisioningSession(); ps[0]) strlcpy(repeatSession_, ps, sizeof(repeatSession_));
+    ctx_.wifi->clearProvisioningSession();
+  } else {
+    memset(repeatSession_, 0, sizeof(repeatSession_));
+  }
+  if (!repeated) {  // a repetition does not make the time longer
+    strlcpy(repeatClient_, clientId, sizeof(repeatClient_));
+    repeatUntilMs_ = now + kClaimRepeatMs;
+  }
   if (!saved) {
     j.status = 500;
     j.out = error("storage");
@@ -661,6 +682,11 @@ void LocalApi::loop(uint32_t nowMs) {
     if (idle) SC_LOGI(kTag, "Closed an app session: nothing received for %lu s",
                       static_cast<unsigned long>(kIdleTimeoutMs / 1000));
     if (stale || revoked || idle) closeSession(s);
+  }
+
+  if (repeatClient_[0] && timeReached(nowMs, repeatUntilMs_)) {
+    memset(repeatClient_, 0, sizeof(repeatClient_));
+    memset(repeatSession_, 0, sizeof(repeatSession_));
   }
 
   if (provisionPending_ && timeReached(nowMs, provisionAtMs_)) {

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../core/Log.h"
+#include "../core/Tasks.h"
 #include "../core/Types.h"
 
 namespace sc {
@@ -13,10 +14,10 @@ constexpr const char* kTag = "mqtt";
 constexpr UBaseType_t kInboxDepth = 16;
 constexpr int kBufferSize = 4096;  // discovery messages are ~1 KB, the settings ~1.5 KB
 constexpr UBaseType_t kAckDepth = 16;
-// The same priority as the main loop: a TLS handshake is long calculations, and
-// they must never keep a relay on or delay a STOP button (the C6 has one core).
-constexpr int kTaskPriority = 1;
 constexpr int kTaskStack = 8192;
+// A refused login stays refused (the owner removed the device from the account):
+// trying often would only cost the calculations of a TLS connection each time.
+constexpr uint32_t kRefusedRetryMs = 5 * 60 * 1000;
 // The client's own reconnect timer is set far beyond our longest backoff step,
 // so only loop() (esp_mqtt_client_reconnect) decides when to try again.
 constexpr int kClientReconnectMs = 30 * 60 * 1000;
@@ -44,7 +45,7 @@ bool MqttService::begin(const Broker& broker) {
   // Clean session (the default): the broker does not keep commands for us while
   // we are offline, so old commands are never replayed after a reconnect.
   c.session.disable_clean_session = false;
-  c.task.priority = kTaskPriority;
+  c.task.priority = kTlsPriority;
   c.task.stack_size = kTaskStack;
   c.buffer.size = kBufferSize;
   c.buffer.out_size = kBufferSize;
@@ -71,7 +72,8 @@ void MqttService::loop(uint32_t nowMs, bool wifiUp) {
     return;
   }
   if (disconnectedEvent_.exchange(false) && !connected()) {
-    const uint32_t delay = backoff_.next(esp_random());
+    const uint32_t step = backoff_.next(esp_random());
+    const uint32_t delay = refused() ? kRefusedRetryMs : step;
     waiting_ = true;
     reconnectAtMs_ = nowMs + delay;
     SC_LOGI(kTag, "Reconnecting in %lu ms (attempt %lu)", static_cast<unsigned long>(delay),

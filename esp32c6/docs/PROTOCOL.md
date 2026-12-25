@@ -135,6 +135,9 @@ proof (device)  = HMAC(clientKey, "claimed|v1|" + deviceId + "|" + cnonce)
   oldest evicted) and the app stores it in the Keychain / Android Keystore. The setup
   code itself is not stored by the app.
 * The nonce is single-use and valid 60 s.
+* The app that paired last may repeat its claim for 60 s with the same proof (since
+  3.2.3), also after the window closed: if the answer got lost, it cannot know that it
+  is paired. It gets a new key. `503 busy` and a missing answer mean: try again.
 * Errors: `400 bad_request`, `401 bad_proof`, `403 pairing_closed`,
   `409 nonce_expired`, `413 too_large`, `429 too_many_attempts`, `500 storage`.
 * Rate limit (shared with the session handshake): 5 failures within 60 s lock

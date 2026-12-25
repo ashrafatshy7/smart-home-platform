@@ -91,6 +91,7 @@ class LocalApi {
   String signedFrame(Session& s, JsonDocument& doc);
   void randomHex(char* out, size_t bytes);
   bool claimAllowed() const;
+  bool claimRepeatable(uint32_t nowMs) const;
   bool authLocked(uint32_t nowMs) const;
   void noteAuthFailure(uint32_t nowMs);
   uint32_t stateSignature() const;
@@ -101,6 +102,11 @@ class LocalApi {
 
   char claimNonce_[33] = {};
   uint32_t claimNonceUntilMs_ = 0;
+  // The app that paired last may do it again for a moment, with the same proof: when
+  // our answer got lost on its way, it cannot know that it is paired.
+  char repeatClient_[33] = {};
+  char repeatSession_[33] = {};  // its EZ-mode session, "" when it used the setup code
+  uint32_t repeatUntilMs_ = 0;
   uint8_t authFailures_ = 0;
   uint32_t authWindowMs_ = 0;
   uint32_t lockedUntilMs_ = 0;

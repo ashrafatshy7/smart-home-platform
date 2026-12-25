@@ -92,7 +92,7 @@ export default function Progress() {
       if (signal?.aborted) return;
       haptic.error();
       emit({ stage: 'account', status: 'failed' });
-      setJoinError(t(joinErrorText(e)));
+      setJoinError(t(joinErrorText(e)) + (__DEV__ ? ` (${String((e as Error)?.message ?? e)})` : ''));
     }
   };
 
@@ -266,6 +266,12 @@ export default function Progress() {
       {failure ? (
         <Animated.View entering={FadeIn} style={{ marginTop: space.lg, gap: space.sm }}>
           <Notice tone="danger" icon="alert-circle-outline" text={t(`progress.errors.${failure.code}`)} />
+          {/* Debug builds: what exactly went wrong. */}
+          {__DEV__ ? (
+            <Text variant="caption" color={c.textFaint} selectable>
+              {failure.message}
+            </Text>
+          ) : null}
           {step === 'fallbackToAp' && method === 'ez' ? <Notice text={t('progress.tryApBody')} /> : null}
           {step === 'joinManually' && info ? (
             <Card style={{ gap: space.sm }}>

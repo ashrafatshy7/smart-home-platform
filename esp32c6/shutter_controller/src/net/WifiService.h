@@ -54,6 +54,9 @@ class WifiService : public ProvisioningPort {
   bool apActive() const { return softApActive_; }
   bool pairingOpen() const { return fsm_.pairingOpen(); }
   const ProvisioningFsm& fsm() const { return fsm_; }
+  // A phone is setting this device up, or did so moments ago and now pairs with it
+  // and adds it to an account. Other connections wait until that is done.
+  bool settingUp() const { return quietUntilMs_ != 0; }
   // True once after every new connection (the IP is ready).
   bool takeConnectedEvent();
   IPAddress ip() const { return WiFi.localIP(); }
@@ -117,6 +120,7 @@ class WifiService : public ProvisioningPort {
   QueueHandle_t events_ = nullptr;
   ProvisioningFsm fsm_;
 
+  uint32_t quietUntilMs_ = 0;  // settingUp(), 0 = not
   bool smartConfigActive_ = false;
   bool softApActive_ = false;
   bool provInitDone_ = false;

@@ -5,6 +5,7 @@
 #include "../core/Log.h"
 #include "../core/NvsMigration.h"
 #include "../core/System.h"
+#include "../core/Tasks.h"
 #include "../core/Version.h"
 
 namespace sc {
@@ -23,6 +24,7 @@ MqttService* App::homeAssistant() {
 }
 
 void App::setup() {
+  vTaskPrioritySet(nullptr, kMainLoopPriority);  // setup() and loop() run in the same task
   Serial.begin(115200);
   const uint32_t start = millis();
   while (!Serial && millis() - start < kSerialWaitMs) delay(10);
@@ -96,16 +98,17 @@ void App::loop() {
   handleGesture();
   bridge_.poll();  // HTTP / WebSocket requests, answered here (single-task state)
   wifi_.loop(now);
-  const bool newConnection = wifi_.takeConnectedEvent();
-  if (newConnection) {
+  if (wifi_.takeConnectedEvent()) led_.showSuccess(now);
+  const bool online = wifi_.connected() && !wifi_.settingUp();
+  if (online && !wasOnline_) {
     cloud_.mqtt().start();
     if (MqttService* ha = homeAssistant()) ha->start();
-    led_.showSuccess(now);
   }
+  wasOnline_ = online;
   server_.setApActive(wifi_.apActive());
-  cloud_.loop(now, wifi_.connected());  // commands; reconnection with backoff + jitter
+  cloud_.loop(now, online);  // commands; reconnection with backoff + jitter
 #if SC_HOME_ASSISTANT
-  mqtt_.loop(now, wifi_.connected());
+  mqtt_.loop(now, online);
   ha_.loop(now);
 #endif
   sync_.loop(now);
@@ -117,7 +120,20 @@ void App::loop() {
   updateLed(now);
   if (System::restartDue(now)) restart();
 
+  watchPace(now);
   delay(1);  // let the idle task run (task watchdog)
+}
+
+// Says when the relays and buttons had to wait: inside a pass (something blocked
+// it) or between two passes (other tasks kept the processor).
+void App::watchPace(uint32_t passStartMs) {
+  constexpr uint32_t kSlowMs = 200;
+  const uint32_t end = millis();
+  const uint32_t inside = end - passStartMs;
+  const uint32_t between = lastPassEndMs_ ? passStartMs - lastPassEndMs_ : 0;
+  lastPassEndMs_ = end;
+  if (inside > kSlowMs) SC_LOGW(kTag, "The main loop was blocked for %lu ms", static_cast<unsigned long>(inside));
+  if (between > kSlowMs) SC_LOGW(kTag, "The main loop waited %lu ms for the processor", static_cast<unsigned long>(between));
 }
 
 void App::handleGesture() {

@@ -34,6 +34,7 @@ class App {
  private:
   void updateLed(uint32_t nowMs);
   void handleGesture();
+  void watchPace(uint32_t nowMs);
   MqttService* homeAssistant();  // nullptr in the production build
   // A settings patch (Home Assistant or the app): applied live, or saved and
   // restarted. False with `errors` when it was rejected.
@@ -64,6 +65,8 @@ class App {
 
   bool hardwareOk_ = true;
   uint32_t lastRfRevision_ = 0;
+  bool wasOnline_ = false;
+  uint32_t lastPassEndMs_ = 0;
 };
 
 }  // namespace sc

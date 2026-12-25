@@ -11,6 +11,7 @@ import {
   type StageEvent,
 } from '../lib/provisioning/flow';
 import { fromHex } from '../lib/crypto/hmac';
+import { RequestError } from '../lib/protocol/connection';
 import { HttpError } from '../lib/protocol/http';
 import type { DeviceInfo } from '../lib/protocol/types';
 import { V } from './vectors';
@@ -197,8 +198,48 @@ describe('claim errors', () => {
     await expect(run(new HttpError(401, 'bad_proof'))).resolves.toBe('wrong_code');
     await expect(run(new HttpError(0, 'device_not_verified'))).resolves.toBe('wrong_code');
     await expect(run(new HttpError(429, 'too_many_attempts'))).resolves.toBe('locked');
-    await expect(run(new Error('network'))).resolves.toBe('claim_failed');
     expect(nextStep('pairing_closed', 'ez')).toBe('repeatGesture');
+  });
+  it('is patient with a device that is busy after joining the network', async () => {
+    jest.useFakeTimers();
+    try {
+      const failures = [new HttpError(503, 'busy'), new TypeError('Network request failed'), new HttpError(409, 'nonce_expired')];
+      let sessions = 0;
+      const { d } = deps({
+        claim: async () => {
+          const e = failures.shift();
+          if (e) throw e;
+          return new Uint8Array(32).fill(7);
+        },
+        connect: async () => {
+          if (++sessions === 1) throw new RequestError('offline', 'handshake_timeout');
+          return null;
+        },
+      });
+      const done = runClaimOnly(params, d, () => undefined, new AbortController().signal, ['10.0.0.3']);
+      await jest.advanceTimersByTimeAsync(5000);
+      await expect(done).resolves.toMatchObject({ host: '10.0.0.3' });
+      expect(sessions).toBe(2);
+
+      const never = run(new Error('network'));
+      await jest.advanceTimersByTimeAsync(60000);
+      await expect(never).resolves.toBe('claim_failed'); // but not for ever
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  it('stops trying when the user cancels', async () => {
+    const ac = new AbortController();
+    let tries = 0;
+    const { d } = deps({
+      claim: async () => {
+        tries++;
+        ac.abort();
+        throw new HttpError(503, 'busy');
+      },
+    });
+    await expect(runClaimOnly(params, d, () => undefined, ac.signal, ['10.0.0.3'])).rejects.toMatchObject({ code: 'cancelled' });
+    expect(tries).toBe(1);
   });
   it('a device that cannot be found is reported', async () => {
     const { d } = deps({ locate: async () => { throw new Error('device_not_found'); } });

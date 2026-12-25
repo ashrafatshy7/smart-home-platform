@@ -34,6 +34,8 @@ The code is the same in both environments and the data is completely separate. A
 
 **The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/mqtt/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator.
 
+For development, `home-assistant/smarthome_mqtt` is such a broker as a local Home Assistant app (add-on). It runs beside Home Assistant's own Mosquitto, uses the certificate in `/ssl` and listens on port 8885. `MQTT_USER` is `admin`, `MQTT_PASSWORD` is the password on its Configuration page. When you change files there, raise `version` in `config.yaml`.
+
 To try a real controller without the app: `npm run try -- C6-XXXXXXXX https://<address of the server>`.
 
 `npm test` needs a separate PostgreSQL and Mosquitto, named in `.env.test`. Never your real servers.
@@ -64,6 +66,7 @@ src/
   shared/             passwords and hashes, error codes, common fields
 migrations/           the database tables, one SQL file for each change
 certs/                the certificate authorities of Supabase (public)
+home-assistant/       the development MQTT broker, for Home Assistant
 test/                 tests, with support/ for what they share
 ```
 

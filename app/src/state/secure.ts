@@ -1,9 +1,11 @@
 // Secrets live only in the OS key store (iOS Keychain / Android Keystore):
 //  * this app's client ID (not secret, but stable per install)
 //  * one key per device, given by the device when it was paired
+//  * the account's tokens
 // The Wi-Fi password and the setup code are never stored (memory only, pairing store).
 import * as SecureStore from 'expo-secure-store';
 
+import type { Session, SessionStore } from '../lib/cloud/client';
 import { fromHex, toHex } from '../lib/crypto/hmac';
 import { randomHex } from '../lib/crypto/random';
 
@@ -38,17 +40,23 @@ export async function deleteDeviceKey(deviceId: string): Promise<void> {
   await SecureStore.deleteItemAsync(keyName(deviceId), OPTS);
 }
 
-// Home Assistant long-lived access token for remote control (optional).
-const HA_TOKEN = 'ha_token';
+// The signed-in account: e-mail and tokens, never the password.
+const SESSION = 'cloud_session';
 
-export async function saveHaToken(token: string): Promise<void> {
-  await SecureStore.setItemAsync(HA_TOKEN, token, OPTS);
-}
+export const sessionStore: SessionStore = {
+  async load() {
+    try {
+      const s = JSON.parse((await SecureStore.getItemAsync(SESSION, OPTS)) ?? 'null') as Session | null;
+      return s && typeof s.accessToken === 'string' && typeof s.refreshToken === 'string' ? s : null;
+    } catch {
+      return null; // unreadable (for example after a restore to a new phone): sign in again
+    }
+  },
+  save: (s) => SecureStore.setItemAsync(SESSION, JSON.stringify(s), OPTS),
+  clear: () => SecureStore.deleteItemAsync(SESSION, OPTS),
+};
 
-export async function loadHaToken(): Promise<string | null> {
-  return SecureStore.getItemAsync(HA_TOKEN, OPTS);
-}
-
-export async function deleteHaToken(): Promise<void> {
-  await SecureStore.deleteItemAsync(HA_TOKEN, OPTS);
+// The Home Assistant token that earlier versions of the app could keep.
+export async function deleteOldSecrets(): Promise<void> {
+  await SecureStore.deleteItemAsync('ha_token', OPTS);
 }

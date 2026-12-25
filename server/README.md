@@ -103,11 +103,11 @@ JSON over HTTPS. Errors are `{"error":"<code>"}`. Everything except `auth/*` and
 | `POST /v1/devices/:id/commands` | `{channel: 1…n or "all", action: "open"\|"close"\|"stop"}` or `{channel, action: "position", position: 0…100}` → `202`, or `409 device_offline` |
 | `POST /v1/devices/bind-token` | `{deviceId}` → permission to add this one device, valid for 10 minutes |
 | `GET/POST /v1/rooms`, `PATCH/DELETE /v1/rooms/:id` | `{name, icon, position}` |
-| `GET /v1/live` (WebSocket) | first message `{"type":"auth","token":"<accessToken>"}`, then `{"type":"state", deviceId, online, state}` on every change. Closes with code 4401 when the token ends |
+| `GET /v1/live` (WebSocket) | first message `{"type":"auth","token":"<accessToken>"}`, then `{"type":"state", deviceId, online, state}` on every change of a shutter, and `{"type":"changed"}` when devices or rooms were added, changed or removed (read the lists again). `{"type":"ping"}` comes every 30 s. Closes with code 4401 when the token ends |
 
 ### Adding a controller
 
-1. The app, connected to the controller at home with the setup code, asks for a bind token and hands it over on that connection.
+1. The app, connected to the controller at home, asks for a bind token and hands it over on that connection.
 2. The controller calls `POST /v1/bind` with `{deviceId, deviceKey, bindToken, name?, type?, channels?, firmware?}`. `deviceKey` is its own secret (32 random bytes as hex), of which the server only stores a hash.
 3. It gets `{mqtt: {url, clientId, username, password, baseTopic}}` and connects. All phones of the account see it at once.
 
@@ -117,4 +117,3 @@ A controller that has an owner cannot be added to another account (`409 already_
 
 - E-mail confirmation and "forgot my password" (need an e-mail service).
 - A tool for the factory list of devices (`devices.id`, `devices.key_hash`), which production requires. The controller's serial command `cloud` shows both values.
-- The app's side of all this.

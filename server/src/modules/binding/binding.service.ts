@@ -9,6 +9,7 @@ import { baseTopic } from '../../mqtt/topics.js';
 import { randomToken, sameHash, sha256 } from '../../shared/crypto.js';
 import { ApiError } from '../../shared/errors.js';
 import * as devices from '../devices/devices.repository.js';
+import type { LiveGateway } from '../live/live.gateway.js';
 import * as tokens from './binding.repository.js';
 import type { BindRequest } from './binding.schema.js';
 
@@ -18,6 +19,7 @@ export class BindingService {
   constructor(
     private readonly db: Database,
     private readonly broker: BrokerAdmin,
+    private readonly live: LiveGateway,
     private readonly c: Config,
   ) {}
 
@@ -44,6 +46,7 @@ export class BindingService {
       await devices.deleteState(tx, [b.deviceId]);
       await this.broker.putDevice(b.deviceId, password); // fails: nothing is changed
     });
+    this.live.changed(userId);
     return {
       mqtt: { url: this.c.MQTT_URL, clientId: b.deviceId, username: b.deviceId, password, baseTopic: baseTopic(b.deviceId) },
     };

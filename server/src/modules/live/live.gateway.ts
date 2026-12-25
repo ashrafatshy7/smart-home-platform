@@ -71,14 +71,25 @@ export class LiveGateway {
     });
   }
 
-  // To every phone of this user.
+  // The state of one device, to every phone of its owner.
   send(userId: string, u: Update) {
-    const text = JSON.stringify({ type: 'state', ...u });
+    this.broadcast(userId, { type: 'state', ...u });
+  }
+
+  // Devices or rooms were added, changed or removed: the phones read the lists again.
+  changed(userId: string) {
+    this.broadcast(userId, { type: 'changed' });
+  }
+
+  private broadcast(userId: string, message: object) {
+    const text = JSON.stringify(message);
     for (const { ws } of this.phones.get(userId) ?? []) if (ws.readyState === ws.OPEN) ws.send(text);
   }
 
-  // Finds phones that went away without a word.
+  // Finds phones that went away without a word, and lets the phones find out the same
+  // about the server (an app does not see the protocol's own pings).
   private ping() {
+    for (const userId of this.phones.keys()) this.broadcast(userId, { type: 'ping' });
     for (const ws of this.wss.clients) {
       if (this.silent.has(ws)) ws.terminate();
       else {

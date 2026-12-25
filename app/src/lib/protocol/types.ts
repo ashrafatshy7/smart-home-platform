@@ -39,6 +39,13 @@ export type NetState = {
   cloud?: 'off' | 'synced' | 'pending' | 'disconnected';
 };
 
+// Firmware 3.2+: the device's place in a cloud account (docs/PROTOCOL.md, section 9).
+export type CloudState = {
+  state: 'none' | 'joining' | 'joined' | 'failed' | 'refused';
+  connected: boolean;
+  error?: string;
+};
+
 export type DeviceState = {
   deviceId: string;
   name: string;
@@ -46,6 +53,7 @@ export type DeviceState = {
   fw: string;
   uptimeS: number;
   net: NetState;
+  cloud?: CloudState;
   channels: ChannelState[];
 };
 
@@ -75,7 +83,7 @@ export function parseInfo(v: unknown): DeviceInfo | null {
   };
 }
 
-function parseChannel(v: unknown): ChannelState | null {
+export function parseChannel(v: unknown): ChannelState | null {
   if (!isObj(v) || typeof v.ch !== 'number') return null;
   const motion = v.motion === 'opening' || v.motion === 'closing' ? v.motion : 'idle';
   return {
@@ -87,6 +95,14 @@ function parseChannel(v: unknown): ChannelState | null {
     estimated: v.estimated !== false,
     target: typeof v.target === 'number' ? num(v.target, 0, 100) : undefined,
   };
+}
+
+const CLOUD_STATES = ['none', 'joining', 'joined', 'failed', 'refused'] as const;
+
+function parseCloud(v: unknown): CloudState | undefined {
+  if (!isObj(v)) return undefined;
+  const state = CLOUD_STATES.find((s) => s === v.state);
+  return state ? { state, connected: v.connected === true, error: str(v.error, 32) || undefined } : undefined;
 }
 
 export function parseState(v: unknown): DeviceState | null {
@@ -111,6 +127,7 @@ export function parseState(v: unknown): DeviceState | null {
           ? net.cloud
           : undefined,
     },
+    cloud: parseCloud(v.cloud),
     channels: v.channels.map(parseChannel).filter((c): c is ChannelState => c !== null),
   };
 }

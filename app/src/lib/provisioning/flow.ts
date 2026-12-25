@@ -15,7 +15,8 @@ export type Stage =
   | 'returnHome' // AP: phone leaves the device network
   | 'locate' // find the device on the home network
   | 'claim' // prove the setup code (AP) or the EZ session, receive this app's key
-  | 'connect'; // authenticated control session works
+  | 'connect' // authenticated control session works
+  | 'account'; // the device joins the user's account (lib/cloud/join.ts), after the flow itself
 
 export const EZ_STAGES: Stage[] = ['sendCredentials', 'deviceJoining', 'locate', 'claim', 'connect'];
 export const AP_STAGES: Stage[] = ['joinAp', 'secureSession', 'deviceJoining', 'returnHome', 'locate', 'claim', 'connect'];

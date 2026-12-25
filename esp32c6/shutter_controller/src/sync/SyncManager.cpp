@@ -39,8 +39,20 @@ void SyncManager::begin(const AppConfig& cfg, DeviceModel& model, const char* de
     ChannelState st;
     if (model.channel(i, st)) seen_[i] = st.revision;
   }
+  namesSeen_ = namesHash();
   SC_LOGI(kTag, "Boot %lu, state revision %llu", static_cast<unsigned long>(boot),
           static_cast<unsigned long long>(rev_.value()));
+}
+
+// FNV-1a over the shutter names: notices a rename, whoever made it.
+uint32_t SyncManager::namesHash() const {
+  uint32_t h = 2166136261u;
+  for (const ShutterConfig& s : cfg_->shutters)
+    for (const char* p = s.name;; ++p) {
+      h = (h ^ static_cast<uint8_t>(*p)) * 16777619u;
+      if (!*p) break;
+    }
+  return h;
 }
 
 void SyncManager::saveBoot() {
@@ -71,6 +83,12 @@ CloudSync SyncManager::cloudSync() const {
 void SyncManager::loop(uint32_t nowMs) {
   // Every visible channel change is one new revision.
   bool moving = false;
+  const uint32_t names = namesHash();
+  if (names != namesSeen_) {
+    namesSeen_ = names;
+    if (rev_.bump()) saveBoot();
+    for (uint8_t k = 0; k < linkCount_; ++k) links_[k].dirty = true;
+  }
   const uint8_t n = model_->channelCount() < kMaxChannels ? model_->channelCount() : kMaxChannels;
   for (uint8_t i = 0; i < n; ++i) {
     ChannelState st;
@@ -119,6 +137,7 @@ bool SyncManager::publishState(Link& l) {
     if (!model_->channel(i, st)) continue;
     JsonObject c = chans.add<JsonObject>();
     c["ch"] = i + 1;
+    if (i < kShutterCount) c["name"] = cfg_->shutters[i].name;
     c["cap"] = toString(st.capability);
     if (st.capability == Capability::Cover) {
       c["state"] = st.stateName;

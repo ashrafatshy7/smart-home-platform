@@ -14,8 +14,9 @@
 //    reads it over its local session (net.cloud); nothing is written to flash.
 //
 // Payload: {"rev":<n>,"device":"C6-..","type":"dual_shutter","fw":"3.0.0",
-//           "channels":[{"ch":1,"cap":"cover","state":"open","position":100,
+//           "channels":[{"ch":1,"name":"Salon","cap":"cover","state":"open","position":100,
 //           "estimated":true,"motion":"idle","target":40,"source":"app"}]}
+// The name travels with the state, so every phone of the account shows the same one.
 
 #include <Arduino.h>
 
@@ -54,6 +55,7 @@ class SyncManager {
   void serve(Link& l, bool moving, uint32_t nowMs);
   bool publishState(Link& l);
   void saveBoot();
+  uint32_t namesHash() const;
 
   const AppConfig* cfg_ = nullptr;
   DeviceModel* model_ = nullptr;
@@ -62,6 +64,7 @@ class SyncManager {
   RecentIds recent_;
   static constexpr uint8_t kMaxChannels = 8;
   uint32_t seen_[kMaxChannels] = {};
+  uint32_t namesSeen_ = 0;
   static constexpr uint8_t kMaxLinks = 2;
   Link links_[kMaxLinks] = {};
   uint8_t linkCount_ = 0;

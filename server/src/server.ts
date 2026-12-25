@@ -28,8 +28,8 @@ export async function startServer(c: Config) {
   const auth = new AuthService(db, c, live);
   const devices = new DevicesService(db, broker, bus, live);
   const users = new UsersService(db, auth, devices, live);
-  const rooms = new RoomsService(db);
-  const binding = new BindingService(db, broker, c);
+  const rooms = new RoomsService(db, live);
+  const binding = new BindingService(db, broker, live, c);
   await bus.start((report) => devices.report(report));
 
   const isHealthy = async () => {

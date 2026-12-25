@@ -30,6 +30,7 @@ export class DevicesService {
   async update(userId: string, id: string, changes: DeviceChanges) {
     if (changes.roomId && !(await rooms.exists(this.db, userId, changes.roomId))) throw new ApiError(400, 'unknown_room');
     if (!(await devices.updateOwned(this.db, userId, id, changes))) throw notFound();
+    this.live.changed(userId);
     return this.find(userId, id);
   }
 
@@ -40,6 +41,7 @@ export class DevicesService {
       await devices.deleteState(tx, [id]);
       await this.disconnect([id]); // fails: the account keeps the device
     });
+    this.live.changed(userId);
   }
 
   // The same for all devices of an account that is being deleted. The caller

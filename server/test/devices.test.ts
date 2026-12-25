@@ -51,6 +51,26 @@ describe('one account, two phones, one controller', () => {
     for (const l of live) await waitFor('live state', () => l.messages.some((m) => m.deviceId === d.id && m.state?.channels[0].position === 77));
   });
 
+  it("tells the owner's phones when a list changed, and nobody else", async () => {
+    const [x, other] = [await t.phone('lists@example.org'), await t.phone('lists-other@example.org')];
+    const live = await (await t.phone('lists@example.org', 'login')).live();
+    const strangers = await other.live();
+    const told = async (what: string, doIt: () => Promise<unknown>) => {
+      const before = live.messages.filter((m) => m.type === 'changed').length;
+      await doIt();
+      await waitFor(what, () => live.messages.filter((m) => m.type === 'changed').length === before + 1);
+    };
+    const d = t.device();
+    await told('device added', () => d.join(x));
+    await told('device renamed', () => x.call('PATCH', `/v1/devices/${d.id}`, { name: 'Kitchen' }));
+    let room = '';
+    await told('room added', async () => (room = (await x.call('POST', '/v1/rooms', { name: 'Kitchen' })).body.id));
+    await told('room renamed', () => x.call('PATCH', `/v1/rooms/${room}`, { name: 'Office' }));
+    await told('room removed', () => x.call('DELETE', `/v1/rooms/${room}`));
+    await told('device removed', () => x.call('DELETE', `/v1/devices/${d.id}`));
+    expect(strangers.messages.map((m) => m.type)).toEqual(['ready']);
+  });
+
   it('refuses commands that make no sense, and commands to a device that is offline', async () => {
     const p = await t.phone('offline@example.org');
     const d = await t.device().join(p);

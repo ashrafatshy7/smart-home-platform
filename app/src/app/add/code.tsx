@@ -22,7 +22,7 @@ export default function SetupCode() {
   const info = usePairing((s) => s.info);
   const setInfo = usePairing((s) => s.setInfo);
   const setMethod = usePairing((s) => s.setMethod);
-  const known = useApp((s) => (info ? s.devices[info.deviceId] : undefined));
+  const known = useApp((s) => (info ? s.devices[info.deviceId]?.paired : false));
   const [deviceId, setDeviceId] = useState(params.id ?? '');
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);

@@ -247,26 +247,18 @@ not enabled (it needs eFuses to be burned; see the firmware README).
 
 ## 7. Remote control (away from home)
 
-Optional, set up in the app under Settings, Remote access: the user's own Home
-Assistant address (https only) and a long-lived access token (kept in the phone's
-secure storage). When a device is not reachable on the local network, the app
-(`app/src/lib/ha/`) controls it through Home Assistant's WebSocket API:
+The app holds one live connection to the server while it is open (`wss://…/v1/live`,
+server/README.md). A device that is in the account and not reachable on the local network
+is controlled through it (`app/src/lib/cloud/`):
 
-  app --WSS--> Home Assistant --MQTT--> device
+  app --https--> server --mqtts--> broker --mqtts--> device
 
-* Nothing changes on the device: it already reports to Home Assistant (section 6 of
-  the firmware README). Without MQTT / Home Assistant the app is local-only.
-* The device's covers are found in `config/entity_registry/list` by their MQTT
-  discovery `unique_id` `<12 hex MAC digits>_shutter<N>`; the device ID is `C6-` plus
-  the last 8 of those digits, so renamed entities are still found.
-* Live state: `subscribe_entities` on those covers. Commands: `call_service`
-  `cover.open_cover | close_cover | stop_cover | set_cover_position`.
+* Live state: the retained `<base>/state` (section 8), passed on by the server to the
+  phones of the device's owner. Commands: `POST /v1/devices/<deviceId>/commands`.
 * Only shutter control goes this way. Settings, calibration, identify, pairing and
   Wi-Fi changes stay on the local, authenticated session.
-* The app goes back to the direct local session when the phone is home again
-  (network change / app back in the foreground).
-
-This path only exists with the development build. The production way is section 9.
+* The app prefers the direct local session and returns to it when the phone is home
+  again. Without internet the shutters are still controlled at home.
 
 ## 8. Cloud state sync (MQTT, additive, since 3.0)
 
@@ -274,7 +266,8 @@ This path only exists with the development build. The production way is section 
 changes in this boot`, which only grows. Consumers keep the copy with the highest `rev`,
 so an older state can never overwrite a newer one. Sent on every change (while moving
 at most every `mqtt.position_report_ms`) and again after every reconnection. The
-broker's acknowledgement of the newest revision is what `net.cloud` reports.
+broker's acknowledgement of the newest revision is what `net.cloud` reports. Each
+channel carries its `name` (since 3.2.1), and a rename is sent like any other change.
 `<base>/shutterN/set` also accepts JSON with an optional `id`; a command id seen in the
 last 10 minutes is ignored. The existing topics are unchanged.
 

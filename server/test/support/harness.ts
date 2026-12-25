@@ -164,7 +164,7 @@ export class Device {
   }
 
   async report(position: number, rev = ++this.rev) {
-    const channels = [1, 2].map((ch) => ({ ch, cap: 'cover', state: 'stopped', position, estimated: true, motion: 'idle', source: 'app' }));
+    const channels = [1, 2].map((ch) => ({ ch, name: `Shutter ${ch}`, cap: 'cover', state: 'stopped', position, estimated: true, motion: 'idle', source: 'app' }));
     const m = { rev, device: this.id, type: 'dual_shutter', fw: '3.2.0', channels };
     await this.client!.publishAsync(`${this.mqtt.baseTopic}/state`, JSON.stringify(m), { qos: 1, retain: true });
   }

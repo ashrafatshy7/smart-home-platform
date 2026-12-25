@@ -1,16 +1,21 @@
 // App state. Persisted (AsyncStorage): devices (no secrets), rooms and settings.
-// In memory only: live connection status and device state.
+// In memory only: live connection status and device state. Devices and rooms of the
+// account come from the server (state/sync.ts); this copy is what the app shows offline.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import type { ConnStatus } from '../lib/protocol/connection';
 import type { DeviceState } from '../lib/protocol/types';
+import { deleteOldSecrets } from './secure';
 
-export type DeviceIcon = 'blinds' | 'window' | 'door' | 'sun' | 'home' | 'bed' | 'sofa' | 'kitchen';
+export const ICONS = ['blinds', 'window', 'door', 'sun', 'home', 'bed', 'sofa', 'kitchen'] as const;
+export type DeviceIcon = (typeof ICONS)[number];
 
 export type Device = {
   deviceId: string;
+  paired: boolean; // this phone has a key of its own: direct control at home
+  account: boolean; // in the user's account: control from anywhere, on every phone
   name: string;
   type: string;
   model: string;
@@ -18,14 +23,15 @@ export type Device = {
   capabilities: string[];
   channels: number;
   positionEstimated: boolean;
-  host: string; // last known address
+  host: string; // last known address ('' = never seen at home by this phone)
   roomId: string | null;
   icon: DeviceIcon;
   favorite: boolean;
   addedAt: number;
 };
 
-export type Room = { id: string; name: string; icon: DeviceIcon };
+// local: made before the app had accounts, not on the server yet (state/sync.ts)
+export type Room = { id: string; name: string; icon: DeviceIcon; local?: boolean };
 
 export type ThemePref = 'system' | 'light' | 'dark';
 export type LanguagePref = 'system' | 'en' | 'he' | 'ar';
@@ -36,16 +42,15 @@ export type Settings = {
   haptics: boolean;
   clientName: string; // shown in the device's list of paired apps
   ezFallbackToAp: boolean; // offer AP mode automatically when EZ mode fails
-  haUrl: string; // Home Assistant address for remote control ('' = not used); the token is in secure storage
 };
 
-// How a device is reached right now: the device's own local session, or the
-// cloud path (Home Assistant + MQTT).
+// How a device is reached right now: its own local session, or through the server.
 export type Via = 'local' | 'remote';
 // What the connection indicator shows (lib/net/route.ts).
 export type Link = 'local' | 'cloud' | 'offline' | 'pending';
 
 type Persisted = {
+  owner: string | null; // the account this phone's devices and rooms belong to
   devices: Record<string, Device>;
   rooms: Room[];
   settings: Settings;
@@ -59,11 +64,13 @@ type Live = {
 };
 
 type Actions = {
+  setOwner: (email: string | null) => void;
+  setHome: (devices: Record<string, Device>, rooms: Room[]) => void;
+  clearHome: () => void;
   upsertDevice: (d: Device) => void;
   updateDevice: (id: string, patch: Partial<Device>) => void;
   removeDevice: (id: string) => void;
-  addRoom: (r: Room) => void;
-  updateRoom: (id: string, patch: Partial<Room>) => void;
+  putRoom: (r: Room) => void;
   removeRoom: (id: string) => void;
   setSettings: (patch: Partial<Settings>) => void;
   setStatus: (id: string, s: ConnStatus) => void;
@@ -80,12 +87,26 @@ export const DEFAULT_SETTINGS: Settings = {
   haptics: true,
   clientName: '',
   ezFallbackToAp: true,
-  haUrl: '',
 };
+
+// Version 1 had no accounts: its devices are paired with this phone only, and it
+// could keep a Home Assistant token for remote control.
+export function migrate(old: unknown): Persisted {
+  const p = (old ?? {}) as Partial<Persisted>;
+  const { haUrl: _, ...settings } = (p.settings ?? {}) as Partial<Settings> & { haUrl?: string };
+  void deleteOldSecrets().catch(() => undefined);
+  return {
+    owner: null,
+    devices: Object.fromEntries(Object.entries(p.devices ?? {}).map(([id, d]) => [id, { ...d, paired: true, account: false }])),
+    rooms: (p.rooms ?? []).map((r) => ({ ...r, local: true })),
+    settings: { ...DEFAULT_SETTINGS, ...settings },
+  };
+}
 
 export const useApp = create<AppState>()(
   persist(
     (set) => ({
+      owner: null,
       devices: {},
       rooms: [],
       settings: DEFAULT_SETTINGS,
@@ -93,6 +114,9 @@ export const useApp = create<AppState>()(
       live: {},
       via: {},
       link: {},
+      setOwner: (owner) => set({ owner }),
+      setHome: (devices, rooms) => set({ devices, rooms }),
+      clearHome: () => set({ owner: null, devices: {}, rooms: [], status: {}, live: {}, via: {}, link: {} }),
       upsertDevice: (d) => set((s) => ({ devices: { ...s.devices, [d.deviceId]: d } })),
       updateDevice: (id, patch) =>
         set((s) => (s.devices[id] ? { devices: { ...s.devices, [id]: { ...s.devices[id], ...patch } } } : s)),
@@ -110,8 +134,7 @@ export const useApp = create<AppState>()(
           delete link[id];
           return { devices, status, live, via, link };
         }),
-      addRoom: (r) => set((s) => ({ rooms: [...s.rooms, r] })),
-      updateRoom: (id, patch) => set((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? { ...r, ...patch } : r)) })),
+      putRoom: (r) => set((s) => ({ rooms: s.rooms.some((x) => x.id === r.id) ? s.rooms.map((x) => (x.id === r.id ? r : x)) : [...s.rooms, r] })),
       removeRoom: (id) =>
         set((s) => ({
           rooms: s.rooms.filter((r) => r.id !== id),
@@ -127,9 +150,10 @@ export const useApp = create<AppState>()(
     }),
     {
       name: 'smarthome-app',
-      version: 1,
+      version: 2,
+      migrate,
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (s): Persisted => ({ devices: s.devices, rooms: s.rooms, settings: s.settings }),
+      partialize: (s): Persisted => ({ owner: s.owner, devices: s.devices, rooms: s.rooms, settings: s.settings }),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<Persisted>;
         return { ...current, ...p, settings: { ...DEFAULT_SETTINGS, ...(p.settings ?? {}) } };

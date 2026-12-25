@@ -9,7 +9,8 @@ import { useTranslation } from 'react-i18next';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { applyDirection, initI18n } from '../i18n';
-import { deviceManager } from '../lib/net/manager';
+import { restoreSession } from '../lib/cloud/account';
+import { useSession } from '../state/session';
 import { useApp } from '../state/store';
 import { useTheme } from '../theme';
 
@@ -49,12 +50,15 @@ export default function RootLayout() {
   }, [hydrated, language]);
 
   useEffect(() => {
-    if (!ready) return;
-    deviceManager.start();
-    void SplashScreen.hideAsync().catch(() => undefined);
+    if (ready) void restoreSession();
   }, [ready]);
 
-  if (!ready) return null;
+  const known = useSession((s) => s.status !== 'loading');
+  useEffect(() => {
+    if (ready && known) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [ready, known]);
+
+  if (!ready || !known) return null;
   return (
     <SafeAreaProvider>
       <Navigation />
@@ -65,6 +69,7 @@ export default function RootLayout() {
 function Navigation() {
   const { c, dark } = useTheme();
   const { t } = useTranslation();
+  const signedIn = useSession((s) => s.status === 'in');
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(c.bg);
   }, [c.bg]);
@@ -83,19 +88,24 @@ function Navigation() {
           headerBackButtonDisplayMode: 'minimal',
           contentStyle: { backgroundColor: c.bg },
         }}>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="add/index" options={{ title: t('add.title'), presentation: 'modal' }} />
-        <Stack.Screen name="add/code" options={{ title: t('add.title') }} />
-        <Stack.Screen name="add/discover" options={{ title: t('discovery.title') }} />
-        <Stack.Screen name="add/wifi" options={{ title: t('wifi.title') }} />
-        <Stack.Screen name="add/ez" options={{ title: t('ez.title') }} />
-        <Stack.Screen name="add/ap" options={{ title: t('ap.title') }} />
-        <Stack.Screen name="add/progress" options={{ title: t('progress.title'), gestureEnabled: false, headerBackVisible: false }} />
-        <Stack.Screen name="add/done" options={{ title: t('added.title'), gestureEnabled: false, headerBackVisible: false }} />
-        <Stack.Screen name="device/[id]/index" options={{ title: '' }} />
-        <Stack.Screen name="device/[id]/shutter/[ch]" options={{ title: '' }} />
-        <Stack.Screen name="device/[id]/settings" options={{ title: t('deviceSettings.title') }} />
-        <Stack.Screen name="remote" options={{ title: t('remote.title') }} />
+        <Stack.Protected guard={signedIn} redirectTo="sign-in">
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="add/index" options={{ title: t('add.title'), presentation: 'modal' }} />
+          <Stack.Screen name="add/code" options={{ title: t('add.title') }} />
+          <Stack.Screen name="add/discover" options={{ title: t('discovery.title') }} />
+          <Stack.Screen name="add/wifi" options={{ title: t('wifi.title') }} />
+          <Stack.Screen name="add/ez" options={{ title: t('ez.title') }} />
+          <Stack.Screen name="add/ap" options={{ title: t('ap.title') }} />
+          <Stack.Screen name="add/progress" options={{ title: t('progress.title'), gestureEnabled: false, headerBackVisible: false }} />
+          <Stack.Screen name="add/done" options={{ title: t('added.title'), gestureEnabled: false, headerBackVisible: false }} />
+          <Stack.Screen name="device/[id]/index" options={{ title: '' }} />
+          <Stack.Screen name="device/[id]/shutter/[ch]" options={{ title: '' }} />
+          <Stack.Screen name="device/[id]/settings" options={{ title: t('deviceSettings.title') }} />
+          <Stack.Screen name="account" options={{ title: t('account.title') }} />
+        </Stack.Protected>
+        <Stack.Protected guard={!signedIn} redirectTo="(tabs)">
+          <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+        </Stack.Protected>
       </Stack>
     </ThemeProvider>
   );

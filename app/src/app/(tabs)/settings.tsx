@@ -1,4 +1,4 @@
-// App settings: appearance, language (with RTL), haptics, phone name, setup options.
+// App settings: the account, appearance, language (with RTL), haptics, phone name, setup options.
 import { reloadAppAsync } from 'expo';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
@@ -9,6 +9,7 @@ import { Alert, View } from 'react-native';
 import { Field, Group, ListRow, Notice, Screen, Section, Segmented, SwitchRow } from '../../components/ui';
 import { CLIENT_NAME_BYTES, cleanName } from '../../lib/text';
 import { applyDirection, initI18n, LANG_NAMES, LANGS } from '../../i18n';
+import { useSession } from '../../state/session';
 import { type LanguagePref, type ThemePref, useApp } from '../../state/store';
 import { space } from '../../theme';
 
@@ -16,6 +17,7 @@ export default function Settings() {
   const { t } = useTranslation();
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
+  const email = useSession((s) => s.email);
   const [phoneName, setPhoneName] = useState(settings.clientName);
 
   const changeLanguage = (language: LanguagePref) => {
@@ -28,6 +30,11 @@ export default function Settings() {
 
   return (
     <Screen>
+      <Section title={t('account.title')}>
+        <Group>
+          <ListRow title={email} subtitle={t('account.rowHint')} onPress={() => router.push('/account')} />
+        </Group>
+      </Section>
       <Section title={t('settings.appearance')}>
         <Segmented<ThemePref>
           value={settings.theme}
@@ -64,16 +71,6 @@ export default function Settings() {
             <SwitchRow title={t('settings.ezFallback')} value={settings.ezFallbackToAp} onChange={(ezFallbackToAp) => setSettings({ ezFallbackToAp })} />
           </Group>
         </View>
-      </Section>
-      <Section title={t('settings.remote')}>
-        <Group>
-          <ListRow
-            title={t('remote.title')}
-            subtitle={t('remote.intro')}
-            value={settings.haUrl ? t('settings.remoteOn') : t('settings.remoteOff')}
-            onPress={() => router.push('/remote')}
-          />
-        </Group>
       </Section>
       <Section title={t('settings.about')}>
         <Group>

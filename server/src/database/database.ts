@@ -18,7 +18,7 @@ export function openDatabase(c: Config): Database {
   const db = new pg.Pool({
     connectionString: url.href,
     ssl: plain ? false : { rejectUnauthorized: true, ca: c.databaseCa },
-    max: 10,
+    max: 5, // a small Supabase project has few connections, shared with its own services
   });
   db.on('error', (e) => console.error('database:', e.message));
   return db;

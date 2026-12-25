@@ -6,7 +6,7 @@ from the app to a controller when the phone is not at home.
 ```
 app ──HTTPS / WSS──► this server (Express) ◄──MQTT over TLS──► broker (Mosquitto) ◄──MQTT over TLS── controllers
                           │
-                          └──TLS──► PostgreSQL
+                          └──TLS──► Supabase (PostgreSQL)
 ```
 
 The app never talks to the broker. Every request is checked here against the owner of the device; somebody else's device answers `404`, like one that does not exist. At the broker every controller has an account of its own that can only use the topics below `devices/<its ID>/`.
@@ -15,7 +15,7 @@ There is no Home Assistant in this server, in either environment.
 
 ## Setup
 
-Needs Node.js 22 or newer, a PostgreSQL database and an MQTT broker, one of each for development and for production.
+Needs Node.js 22 or newer, a Supabase project and an MQTT broker, one of each for development and for production.
 
 1. Write the addresses and logins into `.env.development` and `.env.production` (`.env.example` explains the six values). These files are not in git. On a hosting service, put the same names on its settings page instead.
 2. `npm install`
@@ -23,6 +23,14 @@ Needs Node.js 22 or newer, a PostgreSQL database and an MQTT broker, one of each
 4. Write the address of each Express server into `esp32c6/shutter_controller/src/cloud/CloudServer.h`.
 
 The code is the same in both environments and the data is completely separate. A token of one is not accepted by the other. Connections are always encrypted: the server does not start with an MQTT address that is not `mqtts://`, production refuses requests that did not come over https, and the server never uses a remote database without a trusted certificate. Production also accepts only controllers from the factory list.
+
+**Supabase** is used as the database only: accounts, rules and live updates are in this server, so its Auth, Data API and Realtime are not needed.
+
+- When you create the project, switch the Data API off. The tables are closed to it anyway (`migrations/003_private_tables.sql`), and a new table must be closed the same way; a test checks this.
+- `DATABASE_URL` is the *Session pooler* address (*Connect* in the dashboard, port 5432). The direct address only works over IPv6.
+- The server creates and updates its tables by itself when it starts. Do not change them in the dashboard; add a file to `migrations/`.
+- Supabase's certificate is checked on every connection, with `certs/supabase-ca.crt`.
+- A free project is paused after a week without use. Production belongs on a paid plan, which also has daily backups.
 
 **The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/mqtt/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator.
 
@@ -55,6 +63,7 @@ src/
   config/             settings from .env
   shared/             passwords and hashes, error codes, common fields
 migrations/           the database tables, one SQL file for each change
+certs/                the certificate authorities of Supabase (public)
 test/                 tests, with support/ for what they share
 ```
 

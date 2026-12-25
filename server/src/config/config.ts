@@ -9,7 +9,9 @@ const optional = z.string().optional().transform((v) => v || undefined);
 
 const schema = z.object({
   APP_ENV: z.enum(['development', 'production']),
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/, error: 'must be an address like postgres://…' }),
+  DATABASE_URL: z
+    .url({ protocol: /^postgres(ql)?$/, error: 'must be an address like postgresql://…' })
+    .refine((v) => !/\[[^\]]*PASSWORD\]/i.test(decodeURIComponent(v)), 'write your database password in place of [YOUR-PASSWORD]'),
   MQTT_URL: z.url({ protocol: /^mqtts$/, error: 'must be mqtts:// (encrypted)' }),
   MQTT_USER: z.string().min(1, 'is missing'),
   MQTT_PASSWORD: z.string().min(8, 'is missing or too short'),
@@ -17,7 +19,7 @@ const schema = z.object({
   // Only when needed:
   PORT: z.coerce.number().int().min(1).max(65535).default(3000), // most hosting services set it
   TRUST_PROXY: z.coerce.number().int().min(1).default(1), // reverse proxies in front of this server (they end https)
-  DATABASE_CA_FILE: optional, // a provider with a certificate authority of its own
+  DATABASE_CA_FILE: optional, // tests only: Supabase's certificate authority is built in
   MQTT_CA_FILE: optional, // tests only: the controllers trust the public authorities
 });
 
@@ -33,6 +35,8 @@ export type Config = Values & {
 
 export class ConfigError extends Error {}
 
+const SUPABASE_CA = new URL('../../certs/supabase-ca.crt', import.meta.url);
+const isSupabase = (url: string) => /\.supabase\.(co|com)$/.test(new URL(url).hostname);
 export const isLocalHost = (url: string) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(url).hostname);
 
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
@@ -42,12 +46,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n'));
   }
   const c = parsed.data;
-  const file = (path?: string) => (path ? readFileSync(path, 'utf8') : undefined);
+  const file = (path?: string | URL) => (path ? readFileSync(path, 'utf8') : undefined);
   return {
     ...c,
     mqttApi: { user: 'smarthome-api', password: createHmac('sha256', c.JWT_SECRET).update('mqtt api account').digest('base64url') },
     allowUnregisteredDevices: c.APP_ENV === 'development',
-    databaseCa: file(c.DATABASE_CA_FILE),
+    databaseCa: file(c.DATABASE_CA_FILE ?? (isSupabase(c.DATABASE_URL) ? SUPABASE_CA : undefined)),
     mqttCa: file(c.MQTT_CA_FILE),
   };
 }

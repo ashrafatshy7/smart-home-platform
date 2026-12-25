@@ -1,9 +1,11 @@
 #include "MqttService.h"
 
+#include <esp_crt_bundle.h>
 #include <esp_random.h>
 #include <string.h>
 
 #include "../core/Log.h"
+#include "../core/Types.h"
 
 namespace sc {
 namespace {
@@ -11,31 +13,33 @@ constexpr const char* kTag = "mqtt";
 constexpr UBaseType_t kInboxDepth = 16;
 constexpr int kBufferSize = 4096;  // discovery messages are ~1 KB, the settings ~1.5 KB
 constexpr UBaseType_t kAckDepth = 16;
+// The same priority as the main loop: a TLS handshake is long calculations, and
+// they must never keep a relay on or delay a STOP button (the C6 has one core).
+constexpr int kTaskPriority = 1;
+constexpr int kTaskStack = 8192;
 // The client's own reconnect timer is set far beyond our longest backoff step,
 // so only loop() (esp_mqtt_client_reconnect) decides when to try again.
 constexpr int kClientReconnectMs = 30 * 60 * 1000;
 }  // namespace
 
-bool MqttService::begin(const MqttConfig& cfg, const char* clientId, const char* willTopic) {
-  if (!cfg.host[0]) {
-    SC_LOGW(kTag, "MQTT host is not set");
-    return false;
-  }
+bool MqttService::begin(const Broker& broker) {
   inbox_ = xQueueCreate(kInboxDepth, sizeof(Message));
   acks_ = xQueueCreate(kAckDepth, sizeof(int));
   if (!inbox_ || !acks_) return false;
 
-  char uri[96];
-  snprintf(uri, sizeof(uri), "mqtt://%s:%u", cfg.host, cfg.port);
-
-  // esp_mqtt_client_init copies every string, so locals are fine here.
+  // esp_mqtt_client_init copies every string except the certificate.
   esp_mqtt_client_config_t c = {};
-  c.broker.address.uri = uri;
-  c.credentials.client_id = clientId;
-  if (cfg.user[0]) c.credentials.username = cfg.user;
-  if (cfg.password[0]) c.credentials.authentication.password = cfg.password;
-  c.session.keepalive = cfg.keepaliveS;
-  c.session.last_will.topic = willTopic;
+  c.broker.address.uri = broker.uri;
+  if (!strncmp(broker.uri, "mqtts://", 8)) {
+    // Without one of these the client would refuse to connect at all.
+    if (broker.serverCa) c.broker.verification.certificate = broker.serverCa;
+    else c.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+  }
+  c.credentials.client_id = broker.clientId;
+  if (broker.user[0]) c.credentials.username = broker.user;
+  if (broker.password[0]) c.credentials.authentication.password = broker.password;
+  c.session.keepalive = broker.keepaliveS;
+  c.session.last_will.topic = broker.willTopic;
   c.session.last_will.msg = "offline";
   c.session.last_will.qos = 1;
   c.session.last_will.retain = 1;
@@ -43,6 +47,8 @@ bool MqttService::begin(const MqttConfig& cfg, const char* clientId, const char*
   // Clean session (the default): the broker does not keep commands for us while
   // we are offline, so old commands are never replayed after a reconnect.
   c.session.disable_clean_session = false;
+  c.task.priority = kTaskPriority;
+  c.task.stack_size = kTaskStack;
   c.buffer.size = kBufferSize;
   c.buffer.out_size = kBufferSize;
 
@@ -52,7 +58,7 @@ bool MqttService::begin(const MqttConfig& cfg, const char* clientId, const char*
     return false;
   }
   esp_mqtt_client_register_event(client_, MQTT_EVENT_ANY, onEvent, this);
-  SC_LOGI(kTag, "Broker %s as \"%s\"", uri, clientId);
+  SC_LOGI(kTag, "Broker %s as \"%s\"", broker.uri, broker.clientId);
   return true;
 }
 
@@ -119,6 +125,11 @@ void MqttService::handle(esp_mqtt_event_handle_t e) {
         refused_.store(true);
         SC_LOGE(kTag, "Connection refused (code %d): check user and password",
                 static_cast<int>(e->error_handle->connect_return_code));
+      } else if (e->error_handle && e->error_handle->esp_tls_cert_verify_flags) {
+        SC_LOGE(kTag, "The broker's certificate is not trusted (flags 0x%x)",
+                static_cast<unsigned>(e->error_handle->esp_tls_cert_verify_flags));
+      } else if (e->error_handle && e->error_handle->esp_tls_last_esp_err) {
+        SC_LOGW(kTag, "No connection (%s)", esp_err_to_name(e->error_handle->esp_tls_last_esp_err));
       }
       break;
     case MQTT_EVENT_DATA: {

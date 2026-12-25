@@ -69,7 +69,7 @@ describe('through the server', () => {
   });
 
   it('cannot take over a device that has an owner', async () => {
-    const token = async () => (await thief.call('POST', '/v1/devices/bind-token')).body.bindToken;
+    const token = () => device.token(thief);
     // Even with the device in the hand: it stays with its owner until they remove it.
     expect(await device.bind(await token())).toEqual({ status: 409, body: { error: 'already_owned' } });
     // Pretending to be the device, without its secret.
@@ -80,13 +80,24 @@ describe('through the server', () => {
 
   it('accepts a bind token once, and only for minutes', async () => {
     const d = t.device();
-    const { bindToken } = (await thief.call('POST', '/v1/devices/bind-token')).body;
+    const bindToken = await d.token(thief);
     expect((await d.bind('x'.repeat(43))).body).toEqual({ error: 'bad_bind_token' });
     expect((await d.bind(bindToken)).status).toBe(201);
     expect((await d.bind(bindToken)).body).toEqual({ error: 'bad_bind_token' });
-    const late = (await thief.call('POST', '/v1/devices/bind-token')).body.bindToken;
+    const late = await d.token(thief);
     await t.db.query("UPDATE bind_tokens SET expires_at = now() - interval '1 second' WHERE used_at IS NULL");
     expect((await d.bind(late)).body).toEqual({ error: 'bad_bind_token' });
+  });
+});
+
+describe('a bind token seen in the home network', () => {
+  it('is worth nothing for another device', async () => {
+    const mine = t.device(); // the thief wants it to appear in the victim's account
+    const d = t.device();
+    const token = await d.token(victim);
+    expect((await mine.bind(token)).body).toEqual({ error: 'bad_bind_token' });
+    expect((await d.bind(token)).status).toBe(201); // and the attempt does not use it up
+    await victim.call('DELETE', `/v1/devices/${d.id}`);
   });
 });
 
@@ -162,7 +173,7 @@ describe('after a device changed hands', () => {
     await waitFor('disconnected', () => !d.client!.connected);
     expect(await rejected(t.c.MQTT_URL, old)).toBe('refused');
 
-    const r = await d.bind((await buyer.call('POST', '/v1/devices/bind-token')).body.bindToken);
+    const r = await d.bind(await d.token(buyer));
     d.mqtt = r.body.mqtt;
     expect(await rejected(t.c.MQTT_URL, old)).toBe('refused');
     const left: string[] = [];

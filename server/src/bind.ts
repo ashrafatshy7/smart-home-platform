@@ -28,8 +28,9 @@ export function bindRoutes(db: Db, broker: BrokerAdmin, c: Config): Router {
     const b = body.parse(req.body);
     // Used up whatever happens next, so a token never gets a second try.
     const { rows: tokens } = await db.query<{ user_id: string }>(
-      'UPDATE bind_tokens SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id',
-      [sha256(b.bindToken)],
+      `UPDATE bind_tokens SET used_at = now()
+        WHERE token_hash = $1 AND device_id = $2 AND used_at IS NULL AND expires_at > now() RETURNING user_id`,
+      [sha256(b.bindToken), b.deviceId],
     );
     const userId = tokens[0]?.user_id;
     if (!userId) throw new ApiError(403, 'bad_bind_token');

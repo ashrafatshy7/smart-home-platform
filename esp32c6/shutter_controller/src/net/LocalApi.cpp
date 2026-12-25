@@ -5,7 +5,9 @@
 #include <esp_random.h>
 #include <string.h>
 
+#include "../cloud/CloudLink.h"
 #include "../config/ConfigStore.h"
+#include "../core/Build.h"
 #include "../core/Log.h"
 #include "../core/Sha256.h"
 #include "../core/System.h"
@@ -56,7 +58,9 @@ constexpr Allowed kAllowed[] = {
     {"device", {"name", nullptr}},
     {"buttons", {"long_press_all", nullptr}},
     {"led", {"brightness", nullptr}},
+#if SC_HOME_ASSISTANT
     {"mqtt", {"host", "port", "user", "password", "base_topic", nullptr}},
+#endif
     {"provisioning", {"smartconfig_timeout_s", "softap_timeout_s", "smartconfig_fallback_softap", "pairing_window_s", nullptr}},
 };
 constexpr const char* kShutterKeys[] = {"name", "travel_up_s", "travel_down_s", "end_overrun_s"};
@@ -577,6 +581,14 @@ void LocalApi::execute(Session& s, JsonObjectConst req, JsonObject reply) {
       provisionSoftAp_ = !strcmp(mode, "softap");
       provisionAtMs_ = millis() + 1000;
     }
+  } else if (!strcmp(op, "cloud_bind")) {
+    // Joins the account of the user who made the token. The answer only says that
+    // it started: the result comes with the state (state.cloud).
+    const char* why = "";
+    if (!ctx_.cloud->bind(req["token"] | "", why)) {
+      ok = false;
+      reply["error"] = why;
+    }
   } else if (!strcmp(op, "restart")) {
     System::scheduleRestart(1000, "app");
   } else {
@@ -600,12 +612,13 @@ void LocalApi::buildState(JsonObject out) {
   net["ssid"] = ctx_.cfg->wifi.ssid;
   net["rssi"] = ctx_.wifi->rssi();
   net["ip"] = ctx_.wifi->ip().toString();
-  net["mqtt"] = !ctx_.mqtt->configured() ? "off" : ctx_.mqtt->connected() ? "connected" : "disconnected";
+  net["mqtt"] = !ctx_.mqtt || !ctx_.mqtt->configured() ? "off" : ctx_.mqtt->connected() ? "connected" : "disconnected";
   net["pairing"] = claimAllowed();
   if (ctx_.sync) {
     net["cloud"] = toString(ctx_.sync->cloudSync());
     out["rev"] = ctx_.sync->revision();
   }
+  ctx_.cloud->toJson(out["cloud"].to<JsonObject>());
   JsonArray chans = out["channels"].to<JsonArray>();
   for (uint8_t i = 0; i < kShutterCount; ++i) {
     const Shutter& sh = ctx_.shutters->shutter(i);
@@ -631,7 +644,8 @@ uint32_t LocalApi::stateSignature() const {
   uint32_t sig = ctx_.wifi->fsm().revision() * 2654435761u;
   for (uint8_t i = 0; i < kShutterCount; ++i) sig = sig * 31 + ctx_.shutters->shutter(i).revision();
   sig = sig * 31 + ctx_.store->revision();
-  sig = sig * 31 + (ctx_.mqtt->connected() ? 1 : 0);
+  sig = sig * 31 + (ctx_.mqtt && ctx_.mqtt->connected() ? 1 : 0);
+  sig = sig * 31 + ctx_.cloud->revision();
   if (ctx_.sync) sig = sig * 31 + static_cast<uint32_t>(ctx_.sync->cloudSync());
   return sig;
 }

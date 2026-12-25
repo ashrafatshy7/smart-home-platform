@@ -34,7 +34,7 @@ export async function startTest(overrides: Partial<Config> = {}) {
   const url = new URL(base.DATABASE_URL);
   url.pathname = name;
   // TRUST_PROXY lets every test phone have an address of its own (rate limits).
-  const c: Config = { ...base, TRUST_PROXY: 1, ...overrides, DATABASE_URL: url.href, PORT: 0 };
+  const c: Config = { ...base, TRUST_PROXY: 1, ...overrides, DATABASE_URL: url.href, PORT: 0, TLS_PORT: 0 };
   const server = await startServer(c);
   const db = new pg.Pool({ connectionString: url.href });
   const devices: Device[] = [];
@@ -52,6 +52,7 @@ export async function startTest(overrides: Partial<Config> = {}) {
   const t = {
     c,
     port: server.port,
+    tlsPort: server.tlsPort,
     db,
     api,
     // A phone that is signed in.
@@ -129,6 +130,11 @@ export class Device {
     return sha256(this.key);
   }
 
+  // What the app asks for while it is connected to this device.
+  async token(phone: Phone): Promise<string> {
+    return (await phone.call('POST', '/v1/devices/bind-token', { deviceId: this.id })).body.bindToken;
+  }
+
   bind(bindToken: string, extra: object = {}) {
     return this.api('POST', '/v1/bind', { deviceId: this.id, deviceKey: this.key, bindToken, name: 'Salon', firmware: '3.2.0', ...extra });
   }
@@ -140,8 +146,7 @@ export class Device {
 
   // Added by the phone's owner at home, then connected to the cloud.
   async join(phone: Phone) {
-    const t = await phone.call('POST', '/v1/devices/bind-token');
-    const r = await this.bind(t.body.bindToken);
+    const r = await this.bind(await this.token(phone));
     if (r.status !== 201) throw new Error(`bind: ${JSON.stringify(r)}`);
     this.mqtt = r.body.mqtt;
     await this.connect();

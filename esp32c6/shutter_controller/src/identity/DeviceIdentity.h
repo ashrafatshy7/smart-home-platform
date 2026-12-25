@@ -7,6 +7,7 @@
 //                  never logged; the serial command "pairing" shows it on request.
 //  * derived       SoftAP SSID + WPA2 password, Security 2 PoP (as SRP6a salt +
 //                  verifier), ESPTouch V2 AES key and the claim key (SetupCode.h).
+//  * cloud key     32 random bytes for the cloud server (src/cloud/)
 //
 // Neither a Wi-Fi reset nor a factory reset changes the identity: the printed
 // label stays valid for the life of the device.
@@ -27,6 +28,11 @@ class DeviceIdentity {
   const char* apSsid() const { return apSsid_; }
   const PairingSecrets& secrets() const { return secrets_; }
   const char* setupCode() const { return code_; }  // normalized, no dashes
+
+  // The secret this device proves itself with to the cloud server (32 random
+  // bytes, made on first use). It never leaves the device except in that https
+  // call; the server and the factory list only keep its hash.
+  bool cloudKey(uint8_t out[32]) const;
 
   // SRP6a salt and verifier for Security 2 (username "wifiprov", password = PoP).
   // Generated once and kept in NVS. False if they could not be made.

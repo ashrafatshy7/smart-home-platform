@@ -13,6 +13,11 @@ const schema = z.object({
   PUBLIC_URL: z.url({ protocol: /^https?$/ }),
   // Reverse proxies in front of this server (they terminate HTTPS).
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+  // Development: the controllers connect with https directly to this server, on a
+  // port of its own. In production the proxy in front does that.
+  TLS_PORT: z.coerce.number().int().min(1).max(65535).default(3443),
+  TLS_CERT_FILE: optional,
+  TLS_KEY_FILE: optional,
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   DATABASE_CA_FILE: optional,
   MQTT_URL: z.url({ protocol: /^mqtts$/, error: 'must be mqtts:// (encrypted)' }), // for this server
@@ -27,7 +32,7 @@ const schema = z.object({
   ALLOW_UNREGISTERED_DEVICES: bool.default(false),
 });
 
-export type Config = z.infer<typeof schema> & { databaseCa?: string; mqttCa?: string };
+export type Config = z.infer<typeof schema> & { databaseCa?: string; mqttCa?: string; tls?: { cert: string; key: string } };
 
 export class ConfigError extends Error {}
 
@@ -44,6 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (c.MQTT_ADMIN_USER === c.MQTT_API_USER) problems.push('MQTT_API_USER: must differ from MQTT_ADMIN_USER');
   if (c.PUBLIC_URL.startsWith('https://') && c.TRUST_PROXY < 1)
     problems.push('TRUST_PROXY: must be at least 1, this server runs behind the proxy that terminates HTTPS');
+  if (!c.TLS_CERT_FILE !== !c.TLS_KEY_FILE) problems.push('TLS_CERT_FILE and TLS_KEY_FILE: set both or neither');
   if (c.APP_ENV === 'production') {
     if (!c.PUBLIC_URL.startsWith('https://')) problems.push('PUBLIC_URL: must be https:// in production');
     if (c.ALLOW_UNREGISTERED_DEVICES) problems.push('ALLOW_UNREGISTERED_DEVICES: not allowed in production');
@@ -56,5 +62,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     ...c,
     databaseCa: c.DATABASE_CA_FILE ? readFileSync(c.DATABASE_CA_FILE, 'utf8') : undefined,
     mqttCa: c.MQTT_CA_FILE ? readFileSync(c.MQTT_CA_FILE, 'utf8') : undefined,
+    tls: c.TLS_CERT_FILE && c.TLS_KEY_FILE ? { cert: readFileSync(c.TLS_CERT_FILE, 'utf8'), key: readFileSync(c.TLS_KEY_FILE, 'utf8') } : undefined,
   };
 }

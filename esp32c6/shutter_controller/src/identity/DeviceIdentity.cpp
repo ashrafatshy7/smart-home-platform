@@ -64,6 +64,17 @@ bool DeviceIdentity::begin() {
   return true;
 }
 
+bool DeviceIdentity::cloudKey(uint8_t out[32]) const {
+  Preferences prefs;
+  if (!prefs.begin(kNamespace, false)) return false;
+  bool ok = prefs.getBytesLength("cloud_key") == 32 && prefs.getBytes("cloud_key", out, 32) == 32;
+  if (!ok) {
+    esp_fill_random(out, 32);  // truly random: the radio is on since begin()
+    ok = prefs.putBytes("cloud_key", out, 32) == 32;
+  }
+  prefs.end();
+  return ok;
+}
 
 bool DeviceIdentity::loadSrp() {
   Preferences prefs;

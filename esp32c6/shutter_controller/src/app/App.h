@@ -2,12 +2,16 @@
 // Creates every module from the configuration and runs them.
 
 #include "../config/Config.h"
+#include "../cloud/CloudLink.h"
 #include "../config/ConfigStore.h"
+#include "../core/Build.h"
 #include "../core/MainBridge.h"
 #include "../identity/ClientRegistry.h"
 #include "../identity/DeviceIdentity.h"
 #include "../input/ButtonManager.h"
+#if SC_HOME_ASSISTANT
 #include "../net/HaBridge.h"
+#endif
 #include "../net/LocalApi.h"
 #include "../net/LocalServer.h"
 #include "../net/MqttService.h"
@@ -30,6 +34,7 @@ class App {
  private:
   void updateLed(uint32_t nowMs);
   void handleGesture();
+  MqttService* homeAssistant();  // nullptr in the production build
   // A settings patch (Home Assistant or the app): applied live, or saved and
   // restarted. False with `errors` when it was rejected.
   bool applyPatch(JsonVariantConst patch, String& errors, bool& restarting);
@@ -46,8 +51,11 @@ class App {
   LocalServer server_;
   LocalApi api_;
   WifiService wifi_;
-  MqttService mqtt_;
+  CloudLink cloud_;
+#if SC_HOME_ASSISTANT
+  MqttService mqtt_;  // to the Home Assistant broker
   HaBridge ha_;
+#endif
   WebUi web_;
   SerialConsole console_;
   StatusLed led_;

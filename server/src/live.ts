@@ -5,7 +5,7 @@ import { type WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
 
 import type { Identity } from './auth.js';
-import type { Bus, Update } from './bus.js';
+import type { Update } from './bus.js';
 
 const AUTH_TIMEOUT_MS = 5000;
 const PING_MS = 30_000;
@@ -20,12 +20,11 @@ export class Live {
   private readonly timer = setInterval(() => this.ping(), PING_MS);
 
   // `verify` throws unless the token is valid.
-  attach(server: Server, bus: Bus, verify: (token: string) => Promise<Identity>, allowed: (req: IncomingMessage) => boolean) {
+  attach(server: Server, verify: (token: string) => Promise<Identity>, allowed: (req: IncomingMessage) => boolean) {
     server.on('upgrade', (req, socket, head) => {
       if (req.url !== '/v1/live' || !allowed(req)) return void socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
       this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, verify));
     });
-    bus.on('update', (u) => this.send(u));
   }
 
   stop() {
@@ -71,7 +70,8 @@ export class Live {
     });
   }
 
-  private send({ userId, ...u }: Update) {
+  // To every phone of the device's owner.
+  send({ userId, ...u }: Update) {
     const text = JSON.stringify({ type: 'state', ...u });
     for (const { ws } of this.phones.get(userId) ?? []) if (ws.readyState === ws.OPEN) ws.send(text);
   }

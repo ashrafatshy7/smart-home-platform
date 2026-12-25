@@ -78,7 +78,7 @@ describe('a server that is reached over HTTPS and knows its factory devices', ()
   it('accepts only devices from the factory list, with their own secret', async () => {
     const p = await t.phone('factory@example.org');
     const d = t.device();
-    const token = async () => (await p.call('POST', '/v1/devices/bind-token')).body.bindToken;
+    const token = () => d.token(p);
     expect(await d.bind(await token())).toEqual({ status: 403, body: { error: 'unknown_device' } });
     await t.db.query('INSERT INTO devices (id, key_hash) VALUES ($1, $2)', [d.id, d.keyHash]);
     expect((await d.bind(await token(), { deviceKey: 'b'.repeat(64) })).body).toEqual({ error: 'unknown_device' });

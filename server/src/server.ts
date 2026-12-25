@@ -1,4 +1,6 @@
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer as createTlsServer } from 'node:https';
+import type { TLSSocket } from 'node:tls';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { ZodError } from 'zod';
@@ -24,14 +26,17 @@ export async function startServer(c: Config) {
   await bus.start();
 
   const app = express();
-  const http = createServer(app);
+  const servers: { server: Server; port: number }[] = [{ server: createServer(app), port: c.PORT }];
+  if (c.tls) servers.push({ server: createTlsServer({ ...c.tls, minVersion: 'TLSv1.2' }, app), port: c.TLS_PORT });
   const live = new Live();
   const auth = new Auth(db, c, live);
   // The proxy in front says how the request reached it. Plain HTTP there means a
   // wrong setup: refuse it, so that it is noticed.
   const needHttps = c.PUBLIC_URL.startsWith('https://');
-  const allowed = (req: IncomingMessage) => !needHttps || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim() === 'https';
-  live.attach(http, bus, (token) => auth.verify(token), allowed);
+  const allowed = (req: IncomingMessage) =>
+    !needHttps || (req.socket as TLSSocket).encrypted === true || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim() === 'https';
+  bus.on('update', (u) => live.send(u));
+  for (const { server } of servers) live.attach(server, (token) => auth.verify(token), allowed);
 
   app.set('trust proxy', c.TRUST_PROXY);
   app.use(helmet());
@@ -56,14 +61,18 @@ export async function startServer(c: Config) {
   });
 
   const hourly = setInterval(() => void cleanUp(db).catch((e: Error) => console.error('clean-up:', e.message)), 3600_000);
-  await new Promise<void>((resolve, reject) => http.once('error', reject).listen(c.PORT, resolve));
+  for (const { server, port } of servers) await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, resolve));
+  const [port, tlsPort] = servers.map(({ server }) => (server.address() as { port: number }).port);
   return {
-    port: (http.address() as { port: number }).port,
+    port: port!,
+    tlsPort,
     async stop() {
       clearInterval(hourly);
       live.stop();
-      http.closeAllConnections();
-      await new Promise((r) => http.close(r));
+      for (const { server } of servers) {
+        server.closeAllConnections();
+        await new Promise((r) => server.close(r));
+      }
       await bus.stop();
       await broker.stop();
       await db.end();

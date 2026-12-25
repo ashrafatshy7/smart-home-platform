@@ -11,7 +11,7 @@ function explain(e: unknown) {
 try {
   const c = loadConfig(process.env);
   const s = await startServer(c);
-  console.log(`${c.APP_ENV} server on port ${s.port}`);
+  console.log(`${c.APP_ENV} server on port ${s.port}${s.tlsPort ? `, https on port ${s.tlsPort}` : ''}`);
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => void s.stop().then(() => process.exit(0)));
 } catch (e) {
   console.error(explain(e));

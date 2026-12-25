@@ -5,6 +5,7 @@
 
 
 #include "../config/ConfigStore.h"
+#include "../core/Build.h"
 #include "../core/Log.h"
 #include "../core/System.h"
 #include "MqttService.h"
@@ -159,7 +160,7 @@ void WebUi::renderIndex(BridgeJob& j) {
   const AppConfig& c = *ctx_.cfg;
   if (!ctx_.wifi->apActive()) {
     j.status = 404;
-    j.out = "This controller is set up with the Smart Home app (or Home Assistant).\n"
+    j.out = "This controller is set up with the Smart Home app.\n"
             "The setup page is only open in AP mode: hold both STOP buttons for 10 seconds.\n";
     return;
   }
@@ -179,8 +180,10 @@ void WebUi::renderIndex(BridgeJob& j) {
   else if (wifiOk) wifiText = String("connected to ") + c.wifi.ssid;
   b += statusRow("Wi-Fi", wifiText, wifiOk ? "ok" : "bad");
   if (fsm.lastError()[0] && !wifiOk) b += statusRow("Last error", fsm.lastError(), "bad");
+#if SC_HOME_ASSISTANT
   const bool haOk = ctx_.mqtt->connected();
   b += statusRow("Home Assistant", c.mqtt.host[0] ? ctx_.mqtt->stateName() : "not used", haOk ? "ok" : "");
+#endif
   b += statusRow("AP mode closes in", String(fsm.remainingS(millis())) + " s", "");
   b += F("</div>");
 
@@ -195,6 +198,7 @@ void WebUi::renderIndex(BridgeJob& j) {
   if (c.wifi.password[0]) b += F("unchanged");
   b += F("\"><div class=hint>2.4 GHz networks only. The network is saved only after the controller joined it.</div>");
 
+#if SC_HOME_ASSISTANT
   b += F("<h2 style=margin-top:22px>Home Assistant (optional)</h2><div class=row><div><label for=mh>MQTT broker address</label>"
          "<input id=mh name=mqtt_host maxlength=63 autocapitalize=off autocorrect=off placeholder=\"leave empty if not used\" value=\"");
   b += esc(c.mqtt.host);
@@ -205,7 +209,9 @@ void WebUi::renderIndex(BridgeJob& j) {
   b += esc(c.mqtt.user);
   b += F("\"><label for=mw>Password</label><input id=mw name=mqtt_pass type=password maxlength=63 placeholder=\"");
   if (c.mqtt.password[0]) b += F("unchanged");
-  b += F("\"><button type=submit>Save and connect</button></form>");
+  b += F("\">");
+#endif
+  b += F("<button type=submit>Save and connect</button></form>");
   j.out = page(b);
   j.status = 200;
 }
@@ -219,11 +225,13 @@ void WebUi::save(BridgeJob& j) {
   const AppConfig& c = *ctx_.cfg;
   const String ssid = formValue(j.in, "ssid");
   String wifiPass = formValue(j.in, "wifi_pass");
+#if SC_HOME_ASSISTANT
   String host = formValue(j.in, "mqtt_host");
   host.trim();
   const String user = formValue(j.in, "mqtt_user");
   const String mqttPass = formValue(j.in, "mqtt_pass");
   const long port = formValue(j.in, "mqtt_port").toInt();
+#endif
   j.in = "";  // holds passwords
 
   String errors, warnings;
@@ -231,8 +239,9 @@ void WebUi::save(BridgeJob& j) {
   // An empty password field keeps the saved password of the same network.
   if (!wifiPass.length() && ssid == c.wifi.ssid) wifiPass = c.wifi.password;
 
-  // MQTT is saved at once (it needs a restart to apply).
   bool mqttChanged = false;
+#if SC_HOME_ASSISTANT
+  // MQTT is saved at once (it needs a restart to apply).
   if (!errors.length()) {
     JsonDocument patch;
     patch["mqtt"]["host"] = host;
@@ -246,6 +255,7 @@ void WebUi::save(BridgeJob& j) {
       mqttChanged = false;
     patch.clear();
   }
+#endif
 
   bool trying = false;
   if (!errors.length()) {

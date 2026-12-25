@@ -12,6 +12,7 @@ const char* toString(CommandSource s) {
     case CommandSource::Remote: return "remote";
     case CommandSource::Serial: return "serial";
     case CommandSource::App: return "app";
+    case CommandSource::Cloud: return "cloud";
     case CommandSource::Internal: break;
   }
   return "internal";

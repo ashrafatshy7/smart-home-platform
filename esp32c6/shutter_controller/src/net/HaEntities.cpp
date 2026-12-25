@@ -1,3 +1,6 @@
+#include "../core/Build.h"
+#if SC_HOME_ASSISTANT
+
 #include "HaEntities.h"
 
 namespace sc {
@@ -94,3 +97,5 @@ const Retired* retiredEntities(size_t& count) {
 
 }  // namespace ha
 }  // namespace sc
+
+#endif  // SC_HOME_ASSISTANT

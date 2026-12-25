@@ -17,7 +17,6 @@
 
 #include <atomic>
 
-#include "../config/Config.h"
 #include "../sync/SyncCore.h"
 
 namespace sc {
@@ -29,13 +28,24 @@ class MqttService {
     char payload[256];  // commands and settings patches from Home Assistant
   };
 
-  // willTopic receives "offline" (retained) when the connection drops.
-  bool begin(const MqttConfig& cfg, const char* clientId, const char* willTopic);
+  struct Broker {
+    const char* uri;  // mqtts://host:port (always for the cloud) or mqtt://host:port
+    const char* clientId;
+    const char* user;
+    const char* password;
+    const char* willTopic;  // receives "offline" (retained) when the connection drops
+    uint16_t keepaliveS;
+    // mqtts only: the authority that signed the broker's certificate (must stay
+    // valid), or nullptr for the public ones.
+    const char* serverCa;
+  };
+  bool begin(const Broker& broker);
   void start();  // call when the network is up; safe to call again
   // Main loop: drives reconnection (backoff with jitter) while Wi-Fi is up.
   void loop(uint32_t nowMs, bool wifiUp);
   bool configured() const { return client_ != nullptr; }
   bool connected() const { return connected_.load(); }
+  bool refused() const { return refused_.load(); }  // wrong or withdrawn login
   bool takeConnectedEvent() { return connectedEvent_.exchange(false); }
   bool receive(Message& out);
 

@@ -22,11 +22,15 @@ cd server
 npm install
 npm run setup      # random passwords in .env.development, certificate for the broker
 npm run services   # starts PostgreSQL and Mosquitto
-npm run dev        # the server, on port 3000; restarts when a file changes
+npm run dev        # the server, on ports 3000 (http) and 3443 (https); restarts when a file changes
 npm test           # needs the services; uses a database of its own
 ```
 
 Run `npm run setup` again when the computer got a new address in the home network, then `npm run services:stop` and `npm run services`.
+
+`npm run setup` also writes `src/cloud/DevServer.h` for the development firmware: the address and the certificate authority of this computer. The controllers only connect encrypted, to ports 3443 and 8883.
+
+To try a real controller without the app: `npm run try -- C6-XXXXXXXX`.
 
 What is not encrypted here: the way from a phone to `http://<this computer>:3000` and from the server to the database on the same computer. Do not use a real password there. With `PUBLIC_URL=https://…` (a development server with an address of its own) plain HTTP is refused.
 
@@ -60,7 +64,7 @@ JSON over HTTPS. Errors are `{"error":"<code>"}`. Everything except `auth/*` and
 | `PATCH /v1/devices/:id` | any of `{name, icon, favorite, roomId}` |
 | `DELETE /v1/devices/:id` | removes it from the account and ends its access to the broker |
 | `POST /v1/devices/:id/commands` | `{channel: 1…n or "all", action: "open"\|"close"\|"stop"}` or `{channel, action: "position", position: 0…100}` → `202`, or `409 device_offline` |
-| `POST /v1/devices/bind-token` | permission to add one device, valid for 10 minutes |
+| `POST /v1/devices/bind-token` | `{deviceId}` → permission to add this one device, valid for 10 minutes |
 | `GET/POST /v1/rooms`, `PATCH/DELETE /v1/rooms/:id` | `{name, icon, position}` |
 | `GET /v1/live` (WebSocket) | first message `{"type":"auth","token":"<accessToken>"}`, then `{"type":"state", deviceId, online, state}` on every change. Closes with code 4401 when the token ends |
 
@@ -75,5 +79,5 @@ A controller that has an owner cannot be added to another account (`409 already_
 ## Not there yet
 
 - E-mail confirmation and "forgot my password" (need an e-mail service).
-- Filling the factory list of devices (`devices.id`, `devices.key_hash`), which production requires.
-- The controller's and the app's side of all this.
+- A tool for the factory list of devices (`devices.id`, `devices.key_hash`), which production requires. The controller's serial command `cloud` shows both values.
+- The app's side of all this.

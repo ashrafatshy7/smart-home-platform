@@ -10,6 +10,7 @@ import { randomToken, sha256 } from './crypto.js';
 import { type Db, transaction } from './db.js';
 import { ApiError, notFound } from './errors.js';
 import { limiter } from './limits.js';
+import { DEVICE_ID } from './topics.js';
 
 export const BIND_TOKEN_MIN = 10;
 
@@ -19,6 +20,7 @@ const devicePatch = z.strictObject({ name, icon, favorite: z.boolean(), roomId: 
 const roomBody = z.strictObject({ name, icon: icon.default('home'), position: z.number().int().min(0).max(1000).default(0) });
 const roomPatch = z.strictObject({ name, icon, position: z.number().int().min(0).max(1000) }).partial();
 const channel = z.union([z.number().int().min(1).max(8), z.literal('all')]);
+const bindRequest = z.object({ deviceId: z.string().regex(DEVICE_ID) });
 const command = z.union([
   z.strictObject({ channel, action: z.enum(['open', 'close', 'stop']) }),
   z.strictObject({ channel, action: z.literal('position'), position: z.number().min(0).max(100) }),
@@ -52,13 +54,13 @@ export function deviceRoutes(db: Db, broker: BrokerAdmin, bus: Bus): Router {
 
   // The app asks for this while it is connected to the device at home, and gives
   // it to the device over that connection; the device then reports to /v1/bind.
-  r.post('/devices/bind-token', perUser, async (_req, res) => {
+  r.post('/devices/bind-token', perUser, async (req, res) => {
+    const { deviceId } = bindRequest.parse(req.body);
     const token = randomToken();
-    await db.query(`INSERT INTO bind_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(mins => $3))`, [
-      sha256(token),
-      user(res),
-      BIND_TOKEN_MIN,
-    ]);
+    await db.query(
+      `INSERT INTO bind_tokens (token_hash, user_id, device_id, expires_at) VALUES ($1, $2, $3, now() + make_interval(mins => $4))`,
+      [sha256(token), user(res), deviceId, BIND_TOKEN_MIN],
+    );
     res.status(201).json({ bindToken: token, expiresInS: BIND_TOKEN_MIN * 60 });
   });
 

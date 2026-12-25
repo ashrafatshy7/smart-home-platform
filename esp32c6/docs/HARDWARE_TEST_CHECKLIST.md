@@ -14,6 +14,7 @@
 | LED patterns, paired-app registry, RF, shutter model, configuration | firmware host tests | pass |
 | 3.1: firmware compiles (8 MB flash, custom partitions) | `arduino-cli compile … FlashSize=8M,PartitionScheme=custom` | builds, 1.60 MB (41 % of a 3.75 MB slot), 69 KB static RAM |
 | 3.0: backoff + jitter, duplicate ids, state revision, cloud sync status | `test/sync_test.cpp` | pass |
+| 3.2: joining an account, answers of the server, JSON commands | `test/cloud_test.cpp` | pass |
 
 Everything below needs the board, the relays (motors optional at first), and phones.
 Record the phone models and OS versions. Use a 2.4 GHz network.
@@ -107,6 +108,14 @@ Upgrade (USB, once):
 - [x] (2026-12-14, C6-BD0BF8C4, firmware 3.0) A 2.x board with settings, paired phone, remotes and positions: flash over USB. Serial log shows `Moved N entries from firmware 2.x`; device ID, setup code, names, travel times, remotes, positions and the paired phone are unchanged.
 - [x] (2026-12-14, firmware 3.0) Second boot (OTA restart): no migration again.
 - [ ] 3.0 → 3.1: device ID, names, travel times, remotes, positions and the paired phone are unchanged; `<hostname>.local` and the Arduino IDE network port are still found.
+
+Cloud (firmware 3.2, development server, `npm run try -- <device ID>`):
+- [ ] `cloud` in the serial monitor shows `https://<computer>:3443`; `cloud <token>` answers `Added to the account` and then `Connected`.
+- [ ] `open 1`, `stop 1`, `position 2 40` typed in `npm run try` move the shutters; a wall button and the remote show up there within a second.
+- [ ] While the connection is being made (restart the server a few times), a wall button STOP still acts at once and a running shutter still stops at its position.
+- [ ] Server stopped for a few minutes: the device keeps working at home, reconnects by itself, and executes nothing old.
+- [ ] Power cut: connected again without joining again.
+- [ ] Free heap (`status`) stays stable over a day.
 
 Control and sync:
 - [ ] Router internet unplugged (LAN up): app still controls the device; indicator "Sync pending" after a change; back to "Local" after internet returns.

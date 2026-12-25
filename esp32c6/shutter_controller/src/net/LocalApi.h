@@ -24,6 +24,7 @@ class ClientRegistry;
 class StatusLed;
 class LocalServer;
 class SyncManager;
+class CloudLink;
 
 class LocalApi {
  public:
@@ -35,11 +36,12 @@ class LocalApi {
     ConfigStore* store;
     ShutterController* shutters;
     WifiService* wifi;
-    MqttService* mqtt;
+    MqttService* mqtt;  // Home Assistant, nullptr in the production build
     DeviceIdentity* identity;
     ClientRegistry* clients;
     StatusLed* led;
     SyncManager* sync;
+    CloudLink* cloud;
     PatchFn applyPatch;
   };
 

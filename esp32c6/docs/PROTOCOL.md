@@ -197,10 +197,11 @@ with `error` (and sometimes `detail`) when `ok` is false.
 | `clients` | | `clients:[{clientId,name,self}]` |
 | `client_remove` | `clientId` | the app's key is deleted on the device |
 | `provision` | `mode` `softap`/`smartconfig` | starts that mode after 1 s (Wi-Fi reset; nothing else changes) |
+| `cloud_bind` | `token` | joins the account the token was made for (section 9); answers at once, the result comes with `state.cloud`. Errors `bad_token`, `busy`, `no_network`, `no_memory`, `storage` |
 | `restart` | | |
 
 Settings allow-list (`get_settings` / `set_settings`): `device.name`,
-`buttons.long_press_all`, `led.brightness` (0–255), `mqtt.*`,
+`buttons.long_press_all`, `led.brightness` (0–255), `mqtt.*` (development build only),
 `provisioning.{smartconfig_timeout_s, softap_timeout_s, smartconfig_fallback_softap, pairing_window_s}`,
 `shutters[i].{name, travel_up_s, travel_down_s, end_overrun_s}` (travel 1–600 s).
 GPIO pins, relay polarity, RF settings and passwords are not reachable from the app.
@@ -211,6 +212,7 @@ GPIO pins, relay polarity, RF settings and passwords are not reachable from the 
 {"ev":"state","seq":7,"state":{"deviceId":"C6-…","name":"…","type":"dual_shutter","fw":"2.0.0","uptimeS":1234,
   "net":{"state":"READY","ssid":"Home","rssi":-58,"ip":"192.168.1.40","mqtt":"off|connected|disconnected","pairing":false,
          "cloud":"off|synced|pending|disconnected"},"rev":16777233,
+  "cloud":{"state":"none|joining|joined|failed|refused","connected":true,"error":"already_owned"},
   "channels":[{"ch":1,"name":"Living room","state":"opening","motion":"opening","position":42.5,"estimated":true,"target":80}]}}
 ```
 
@@ -218,7 +220,8 @@ Sent to every session when anything changes (any source: app, push buttons, RF
 remote, Home Assistant, timeouts), at most every 250 ms, and once right after a
 session opens. `position` is estimated from the travel times (`estimated: true`).
 3.0 adds `net.cloud` (does the MQTT broker have the latest state? section 8) and
-`rev`, the device's state revision.
+`rev`, the device's state revision. 3.2 adds `cloud` (section 9); `net.mqtt` is about Home
+Assistant and always `off` in the production build.
 
 ## 6. Security properties
 
@@ -235,6 +238,8 @@ session opens. `position` is estimated from the travel times (`estimated: true`)
 | Secrets in logs | passwords, keys and the setup code are never logged |
 | Secrets in the app | per-device keys in the Keychain / Keystore only; Wi-Fi password and setup code in memory only, dropped after pairing |
 | Provisioning services | stopped and freed after use; AP closed |
+
+| Cloud | https and mqtts only, the server's certificate is always checked; the device has its own secret and its own broker login, limited to its own topics; only shutter commands are accepted there |
 
 Known limits: local traffic after pairing is authenticated but **not encrypted**
 (state and commands are visible on the LAN, never secrets). NVS / flash encryption is
@@ -261,8 +266,7 @@ secure storage). When a device is not reachable on the local network, the app
 * The app goes back to the direct local session when the phone is home again
   (network change / app back in the foreground).
 
-A vendor cloud relay could later implement the same calls; the device would then
-hold an additional outbound connection authenticated with its own key.
+This path only exists with the development build. The production way is section 9.
 
 ## 8. Cloud state sync (MQTT, additive, since 3.0)
 
@@ -273,4 +277,30 @@ at most every `mqtt.position_report_ms`) and again after every reconnection. The
 broker's acknowledgement of the newest revision is what `net.cloud` reports.
 `<base>/shutterN/set` also accepts JSON with an optional `id`; a command id seen in the
 last 10 minutes is ignored. The existing topics are unchanged.
+
+`<base>` is `devices/<deviceId>` at the cloud broker and `mqtt.base_topic` at the Home
+Assistant broker. `net.cloud` is about the cloud broker once the device is in an account.
+
+## 9. Cloud account (since 3.2)
+
+```
+app --https--> server <--mqtts--> broker <--mqtts--> device
+```
+
+1. The app is signed in to the server and connected to the device at home (section 5). It
+   asks the server for a bind token for exactly this device ID: valid 10 minutes, once.
+2. It sends the token to the device: `{"op":"cloud_bind","token":"…"}`. Only a paired app
+   can do that. Seen by somebody else in the home network the token is useless: it only
+   works together with this device's own secret.
+3. The device calls `POST /v1/bind` over https with its ID, its secret (32 random bytes, made
+   on the device, kept over a factory reset) and the token. The server answers with the
+   device's own broker login.
+4. The device connects to the broker over TLS, subscribes to `devices/<deviceId>/+/set` and
+   publishes `status` and `state` (section 8). Its broker login covers nothing else.
+
+`state.cloud.state`: `none` (never added), `joining`, `joined`, `failed` (with `error`: the
+server's reason such as `already_owned`, or `server_unreachable`, `bad_answer`), `refused`
+(the owner removed it from the account). Joining again replaces the login and restarts the
+device. A factory reset erases the login; the owner still has to remove the device from the
+account before somebody else can add it.
 

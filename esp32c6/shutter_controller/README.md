@@ -3,7 +3,8 @@
 Controls **two** roller shutters with **two relays per motor** and estimates each shutter's position from its **travel time up and down, set in seconds**. You can control it from:
 
 - **The Smart Home app** (`../app`): local, authenticated control with live state, set up with EZ mode or AP mode. No cloud and no Home Assistant needed.
-- **Home Assistant** (optional): MQTT discovery. Each shutter appears as a `cover` with open/close/stop and a position slider, and **every setting** is an entity on the device page.
+- **The cloud server** (`../../server`): the same shutters from anywhere, over an encrypted connection, only for the account that owns the device.
+- **Home Assistant** (development build only, optional): MQTT discovery. Each shutter appears as a `cover` with open/close/stop and a position slider, and **every setting** is an entity on the device page.
 - **Push buttons**: UP / STOP / DOWN per shutter.
 - **The original RF remotes**: a 433 MHz receiver hears them, and a press drives the relays like a push button.
 
@@ -19,6 +20,21 @@ Where each setting lives:
 | MQTT broker (optional) | the setup page, the app's device settings, or the serial console |
 | Names, travel times, LED brightness, paired phones | the **app** (device settings) or Home Assistant |
 | Everything else | **Home Assistant**: Settings → Devices & services → MQTT → the controller, or the serial console |
+
+## Two builds: development and production
+
+One switch, `SC_PRODUCTION` in `src/core/Build.h`:
+
+| | Development (`0`, the default) | Production (`1`, for devices you sell) |
+|---|---|---|
+| Server | your own computer, from `src/cloud/DevServer.h` | `kApiUrl` in `src/cloud/CloudServer.h`; does not compile with the example address |
+| Trusts | this computer's own certificate authority | the public certificate authorities |
+| Home Assistant | available | not in the firmware |
+| Firmware upload over Wi-Fi (ArduinoOTA) | available | not in the firmware |
+
+`DevServer.h` is written by `npm run setup` in the `server` folder. Without it the development build stops with a message that says so. Run it again, and flash again, when the computer's address changes.
+
+Both builds only use encrypted connections to the server (https, mqtts) and check its certificate.
 
 ## Build and upload
 
@@ -48,12 +64,12 @@ Flash layout (`partitions.csv`, 8 MiB). `nvs` must keep its offset and size, or 
 |---|---|---|---|
 | nvs_legacy | 0x9000 | 20 KB | the 2.x settings area; moved once, then erased |
 | otadata | 0xE000 | 8 KB | OTA slot selection |
-| app0 / app1 | 0x10000 / 0x3D0000 | 3.75 MB each | OTA slots (firmware 3.1: 1.6 MB) |
+| app0 / app1 | 0x10000 / 0x3D0000 | 3.75 MB each | OTA slots (firmware 3.2: 1.7 MB) |
 | nvs | 0x790000 | 256 KB | settings, identity, positions, paired apps |
 | unallocated | 0x7D0000 | 128 KB | free |
 | coredump | 0x7F0000 | 64 KB | crash dumps |
 
-Later updates can go over Wi-Fi: pick the controller's network port in the Arduino IDE (ArduinoOTA). The *Firmware upload password* entity in Home Assistant protects it.
+In the development build, later updates can go over Wi-Fi: pick the controller's network port in the Arduino IDE (ArduinoOTA). The *Firmware upload password* entity in Home Assistant protects it.
 
 ## First start and Wi-Fi setup
 
@@ -229,8 +245,11 @@ open 1 | close 2 | stop all | pos 1 40 | calibrate 1 100
 learn 1 up | learn cancel | status | rf | pins | log | config
 set {...} | wifi <ssid> [pass] | mqtt <host> [port] [user] [pass]
 pairing | provision ez|ap|stop | clients [forget]
+cloud | cloud <token>
 loglevel debug | restart | factory-reset
 ```
+
+`cloud` shows the server, the account and the line for the server's factory list (device ID and the hash of the device's secret; the secret itself is never shown). `cloud <token>` joins an account without the app, only in the development build: `npm run try` in the `server` folder prints the token.
 
 ## Code layout
 
@@ -245,6 +264,8 @@ src/net/WifiService         station, EZ mode (ESPTouch V2), AP mode (network_pro
 src/net/LocalServer/Api     HTTP + WebSocket server: /api/v1/info, claim, authenticated session (docs/PROTOCOL.md)
 src/net/LocalProtocol       protocol MACs and frames, pure C++
 src/net/                    MqttService, HaBridge (covers, settings, discovery), HaEntities, WebUi (the setup page)
+src/cloud/                  CloudLink (joining an account, the encrypted connection), CloudProtocol (pure C++), CloudServer (addresses)
+src/sync/                   SyncManager (state with a growing revision), SyncCore (pure C++)
 src/identity/               SetupCode (derivations), DeviceIdentity (ID + setup code in NVS), ClientRegistry (paired apps)
 src/input/                  ButtonManager, Debouncer, StopGesture (both-STOP gesture, pure C++)
 src/ui/                     LedPattern (pure C++), StatusLed, SerialConsole
@@ -255,6 +276,7 @@ test/                       host unit tests (run on the computer, no board neede
 Design notes:
 
 - **Nothing blocks the main loop.** The receiver's interrupt only stores pulse lengths; decoding runs in the loop. MQTT runs in the ESP-IDF client's task and the HTTP server in its own task; their messages are queued to the main loop (MainBridge), so application state is only touched from one task.
+- **Encryption never stops the shutters.** The https call and both MQTT clients run at the main loop's own priority: a TLS handshake is long calculations, and the relays and STOP buttons keep their timing while it runs.
 - **Secrets never reach the log.** Wi-Fi passwords, the setup code and every key are left out of log lines; `pairing` prints the code only on request, straight to the console.
 - **The relay dead time is accounted for.** The position estimate starts when the motor really starts, after the reverse delay.
 - **The RF decoder is the proven one** from `rf_frequency_test`: deglitching, slot sampling with re-sync, checksum check, and vote + repair. It now emits a code on the first valid frame, for low latency.

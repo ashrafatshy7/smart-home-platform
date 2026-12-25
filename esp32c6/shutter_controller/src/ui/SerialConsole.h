@@ -17,6 +17,7 @@ class MqttService;
 class DeviceIdentity;
 class ClientRegistry;
 class SyncManager;
+class CloudLink;
 
 class SerialConsole {
  public:
@@ -26,10 +27,11 @@ class SerialConsole {
     ShutterController* shutters;
     RfReceiver* rx;
     WifiService* wifi;
-    MqttService* mqtt;
+    MqttService* mqtt;  // Home Assistant, nullptr in the production build
     DeviceIdentity* identity;
     ClientRegistry* clients;
     SyncManager* sync;
+    CloudLink* cloud;
   };
 
   void begin(Stream& io, const Context& ctx);
@@ -43,6 +45,7 @@ class SerialConsole {
   void pins();
   void printConfig();
   void pairing();
+  void cloud(const char* token);
   void provision(const char* arg);
   void clients(const char* arg);
   void applyPatch(const char* json);

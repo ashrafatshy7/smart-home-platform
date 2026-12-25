@@ -17,9 +17,8 @@ const char* motionName(ChannelMotion m) {
 }
 }  // namespace
 
-void SyncManager::begin(const AppConfig& cfg, MqttService& mqtt, DeviceModel& model, const char* deviceId) {
+void SyncManager::begin(const AppConfig& cfg, DeviceModel& model, const char* deviceId) {
   cfg_ = &cfg;
-  mqtt_ = &mqtt;
   model_ = &model;
   deviceId_ = deviceId;
 
@@ -51,8 +50,22 @@ void SyncManager::saveBoot() {
   prefs.end();
 }
 
+void SyncManager::addLink(MqttService& mqtt, const char* baseTopic) {
+  if (linkCount_ >= kMaxLinks) return;
+  Link& l = links_[linkCount_++];
+  l = Link{};
+  l.mqtt = &mqtt;
+  l.baseTopic = baseTopic;
+  l.dirty = true;
+  l.publishedMsgId = -1;
+}
+
 CloudSync SyncManager::cloudSync() const {
-  return cloudSyncOf(mqtt_ && mqtt_->configured(), mqtt_ && mqtt_->connected(), rev_.value(), ackedRev_);
+  for (uint8_t i = 0; i < linkCount_; ++i) {
+    const Link& l = links_[i];
+    if (l.mqtt->configured()) return cloudSyncOf(true, l.mqtt->connected(), rev_.value(), l.ackedRev);
+  }
+  return CloudSync::Off;
 }
 
 void SyncManager::loop(uint32_t nowMs) {
@@ -66,31 +79,34 @@ void SyncManager::loop(uint32_t nowMs) {
     if (st.revision == seen_[i]) continue;
     seen_[i] = st.revision;
     if (rev_.bump()) saveBoot();
-    dirty_ = true;
+    for (uint8_t k = 0; k < linkCount_; ++k) links_[k].dirty = true;
   }
+  for (uint8_t k = 0; k < linkCount_; ++k) serve(links_[k], moving, nowMs);
+}
 
-  if (!mqtt_->configured()) return;
+void SyncManager::serve(Link& l, bool moving, uint32_t nowMs) {
+  if (!l.mqtt->configured()) return;
   int id;
-  while (mqtt_->takeAck(id))
-    if (id == publishedMsgId_ && publishedRev_ > ackedRev_) ackedRev_ = publishedRev_;
+  while (l.mqtt->takeAck(id))
+    if (id == l.publishedMsgId && l.publishedRev > l.ackedRev) l.ackedRev = l.publishedRev;
 
-  const bool connected = mqtt_->connected();
-  if (connected && !wasConnected_) dirty_ = true;  // (re)connected: send the latest complete state
-  wasConnected_ = connected;
-  if (!connected || !dirty_) {
-    moving_ = moving;
+  const bool connected = l.mqtt->connected();
+  if (connected && !l.wasConnected) l.dirty = true;  // (re)connected: send the latest complete state
+  l.wasConnected = connected;
+  if (!connected || !l.dirty) {
+    l.moving = moving;
     return;
   }
   // While something moves, the position goes out at most every position_report_ms.
-  if (moving && moving_ && elapsedMs(nowMs, lastPublishMs_) < cfg_->mqtt.positionReportMs) return;
-  if (publishState()) {
-    dirty_ = false;
-    lastPublishMs_ = nowMs;
-    moving_ = moving;
+  if (moving && l.moving && elapsedMs(nowMs, l.lastPublishMs) < cfg_->mqtt.positionReportMs) return;
+  if (publishState(l)) {
+    l.dirty = false;
+    l.lastPublishMs = nowMs;
+    l.moving = moving;
   }
 }
 
-bool SyncManager::publishState() {
+bool SyncManager::publishState(Link& l) {
   JsonDocument doc;
   doc["rev"] = rev_.value();
   doc["device"] = deviceId_;
@@ -118,11 +134,11 @@ bool SyncManager::publishState() {
   String payload;
   serializeJson(doc, payload);
   char topic[96];
-  snprintf(topic, sizeof(topic), "%s/state", cfg_->mqtt.baseTopic);
-  const int id = mqtt_->publishId(topic, payload.c_str(), true, 1);
+  snprintf(topic, sizeof(topic), "%s/state", l.baseTopic);
+  const int id = l.mqtt->publishId(topic, payload.c_str(), true, 1);
   if (id < 0) return false;  // outbox full or disconnected: tried again next pass
-  publishedMsgId_ = id;
-  publishedRev_ = rev_.value();
+  l.publishedMsgId = id;
+  l.publishedRev = rev_.value();
   return true;
 }
 

@@ -14,12 +14,20 @@ constexpr uint32_t kSerialWaitMs = 1500;  // time for the USB serial monitor to 
 constexpr uint32_t kRestartDelayMs = 1500;
 }  // namespace
 
+MqttService* App::homeAssistant() {
+#if SC_HOME_ASSISTANT
+  return &mqtt_;
+#else
+  return nullptr;
+#endif
+}
+
 void App::setup() {
   Serial.begin(115200);
   const uint32_t start = millis();
   while (!Serial && millis() - start < kSerialWaitMs) delay(10);
   Log::begin(Serial);
-  SC_LOGI(kTag, "%s %s (%s)", kFirmwareName, kFirmwareVersion, kBuildDate);
+  SC_LOGI(kTag, "%s %s %s (%s)", kFirmwareName, kFirmwareVersion, kBuildName, kBuildDate);
 
   // First boot on the 3.x partition table: copy the settings, the identity, the
   // positions and the paired apps from the old NVS area before anything reads them.
@@ -41,29 +49,38 @@ void App::setup() {
   if (!identity_.begin()) SC_LOGE(kTag, "Device identity could not be loaded or created");
   clients_.load();
   bridge_.begin();
-  web_.begin(WebUi::Context{&config_, &store_, &wifi_, &mqtt_});
+  web_.begin(WebUi::Context{&config_, &store_, &wifi_, homeAssistant()});
   server_.begin(bridge_, api_, web_);
 
   wifi_.begin(config_, store_, identity_, server_.handlePtr());
 
-  char will[96];
-  snprintf(will, sizeof(will), "%s/status", config_.mqtt.baseTopic);
-  mqtt_.begin(config_.mqtt, config_.device.hostname, will);
-  sync_.begin(config_, mqtt_, model_, identity_.deviceId());
+  sync_.begin(config_, model_, identity_.deviceId());
+  cloud_.begin(CloudLink::Context{&config_, &identity_, &shutters_, &sync_});
+  sync_.addLink(cloud_.mqtt(), cloud_.baseTopic());
+#if SC_HOME_ASSISTANT
+  if (config_.mqtt.host[0]) {
+    char uri[96], will[96];
+    snprintf(uri, sizeof(uri), "mqtt://%s:%u", config_.mqtt.host, config_.mqtt.port);
+    snprintf(will, sizeof(will), "%s/status", config_.mqtt.baseTopic);
+    mqtt_.begin(MqttService::Broker{uri, config_.device.hostname, config_.mqtt.user, config_.mqtt.password, will,
+                                    config_.mqtt.keepaliveS, nullptr});
+  }
+  sync_.addLink(mqtt_, config_.mqtt.baseTopic);
   ha_.begin(config_, store_, mqtt_, shutters_, wifi_, rx_, [this](JsonVariantConst p) {
     String errors;
     bool restarting = false;
     if (!applyPatch(p, errors, restarting)) ha_.settingsRejected();
   });
   ha_.setDuplicateCheck([this](const char* id, uint32_t now) { return sync_.duplicate(id, now); });
-  api_.begin(LocalApi::Context{&config_, &store_, &shutters_, &wifi_, &mqtt_, &identity_, &clients_, &led_,
-                               &sync_,
+#endif
+  api_.begin(LocalApi::Context{&config_, &store_, &shutters_, &wifi_, homeAssistant(), &identity_, &clients_, &led_,
+                               &sync_, &cloud_,
                                [this](JsonVariantConst p, String& errors, bool& restarting) {
                                  return applyPatch(p, errors, restarting);
                                }},
              server_);
-  console_.begin(Serial, SerialConsole::Context{&config_, &store_, &shutters_, &rx_, &wifi_, &mqtt_, &identity_,
-                                                &clients_, &sync_});
+  console_.begin(Serial, SerialConsole::Context{&config_, &store_, &shutters_, &rx_, &wifi_, homeAssistant(),
+                                                &identity_, &clients_, &sync_, &cloud_});
 
   SC_LOGI(kTag, "Device %s, %u paired app(s)", identity_.deviceId(), clients_.count());
   if (!hardwareOk_) SC_LOGE(kTag, "Some hardware could not be started: check the settings");
@@ -81,12 +98,16 @@ void App::loop() {
   wifi_.loop(now);
   const bool newConnection = wifi_.takeConnectedEvent();
   if (newConnection) {
-    mqtt_.start();
+    cloud_.mqtt().start();
+    if (MqttService* ha = homeAssistant()) ha->start();
     led_.showSuccess(now);
   }
   server_.setApActive(wifi_.apActive());
-  mqtt_.loop(now, wifi_.connected());  // reconnection with backoff + jitter
+  cloud_.loop(now, wifi_.connected());  // commands; reconnection with backoff + jitter
+#if SC_HOME_ASSISTANT
+  mqtt_.loop(now, wifi_.connected());
   ha_.loop(now);
+#endif
   sync_.loop(now);
   web_.loop(now);
   api_.loop(now);
@@ -129,7 +150,8 @@ void App::updateLed(uint32_t nowMs) {
   else if (fsm.state() == ProvState::Unconfigured) mode = LedMode::Unconfigured;
   else if (fsm.state() == ProvState::WifiConnecting) mode = LedMode::Connecting;
   else if (fsm.state() == ProvState::Reconnecting) mode = fsm.attemptRunning() ? LedMode::Connecting : LedMode::ConnectionError;
-  else if (mqtt_.configured() && !mqtt_.connected()) mode = LedMode::MqttDown;
+  else if (cloud_.joined() && !cloud_.mqtt().connected()) mode = LedMode::MqttDown;
+  else if (const MqttService* ha = homeAssistant(); ha && ha->configured() && !ha->connected()) mode = LedMode::MqttDown;
   else mode = LedMode::Off;
   led_.setMode(mode, nowMs);
   led_.loop(nowMs);
@@ -160,10 +182,11 @@ bool App::applyPatch(JsonVariantConst patch, String& errors, bool& restarting) {
 
 void App::restart() {
   if (System::factoryResetPending()) {
-    SC_LOGW(kTag, "Factory reset: erasing settings, positions and paired apps (the device identity stays)");
+    SC_LOGW(kTag, "Factory reset: erasing settings, positions, paired apps and the cloud login (the device identity stays)");
     shutters_.erasePositions();
     store_.erase();
     clients_.clear();
+    cloud_.erase();
   } else {
     shutters_.persistAll();
   }

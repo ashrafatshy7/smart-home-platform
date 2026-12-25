@@ -1,7 +1,10 @@
 #include "WifiService.h"
 
 #include <ArduinoJson.h>
+#include "../core/Build.h"
+#if !SC_PRODUCTION
 #include <ArduinoOTA.h>
+#endif
 #include <ESPmDNS.h>
 #include <esp_http_server.h>
 #include <esp_private/wifi_os_adapter.h>
@@ -332,7 +335,9 @@ void WifiService::loop(uint32_t nowMs) {
     startServices();
   }
   wasConnected_ = isConnected;
+#if !SC_PRODUCTION
   if (servicesStarted_) ArduinoOTA.handle();
+#endif
 }
 
 bool WifiService::takeConnectedEvent() {
@@ -357,6 +362,9 @@ void WifiService::startServices() {
   } else {
     SC_LOGE(kTag, "mDNS could not start");
   }
+#if !SC_PRODUCTION
+  // Firmware upload from the Arduino IDE. Anyone in the home network could use it
+  // (the password is optional), so sold devices do not have it.
   ArduinoOTA.setHostname(cfg_->device.hostname);
   ArduinoOTA.setMdnsEnabled(false);  // mDNS is already running
   if (cfg_->device.otaPassword[0]) ArduinoOTA.setPassword(cfg_->device.otaPassword);
@@ -364,7 +372,8 @@ void WifiService::startServices() {
   ArduinoOTA.onEnd([]() { SC_LOGW(kTag, "OTA update finished, restarting"); });
   ArduinoOTA.onError([](ota_error_t e) { SC_LOGE(kTag, "OTA update failed (%u)", static_cast<unsigned>(e)); });
   ArduinoOTA.begin();
-  MDNS.enableArduino(3232, cfg_->device.otaPassword[0] != '\0');  // network upload from the Arduino IDE
+  MDNS.enableArduino(3232, cfg_->device.otaPassword[0] != '\0');
+#endif
 }
 
 bool WifiService::tryCredentials(const char* ssid, const char* password) {

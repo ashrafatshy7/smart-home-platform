@@ -1,3 +1,6 @@
+#include "../core/Build.h"
+#if SC_HOME_ASSISTANT
+
 #include "HaBridge.h"
 
 #include <string.h>
@@ -10,6 +13,7 @@
 #include "../core/System.h"
 #include "../core/Version.h"
 #include "../rf/RfReceiver.h"
+#include "../shutter/JsonCommand.h"
 #include "../shutter/ShutterController.h"
 #include "WifiService.h"
 
@@ -523,26 +527,16 @@ void HaBridge::handle(const MqttService::Message& m) {
 }
 
 void HaBridge::handleJsonCommand(uint8_t index, const char* payload) {
-  JsonDocument doc;
-  if (deserializeJson(doc, payload) || !doc.is<JsonObject>()) {
+  JsonCommand c;
+  if (!parseJsonCommand(payload, c)) {
     SC_LOGW(kTag, "Bad JSON command for shutter %u", index + 1);
     return;
   }
-  const char* id = doc["id"] | "";
-  if (id[0] && duplicate_ && duplicate_(id, millis())) {
-    SC_LOGI(kTag, "Shutter %u: command %s already executed, ignored", index + 1, id);
+  if (duplicate_ && duplicate_(c.id, millis())) {
+    SC_LOGI(kTag, "Shutter %u: command %s already executed, ignored", index + 1, c.id);
     return;
   }
-  const char* action = doc["action"] | "";
-  if (!strcasecmp(action, "position")) {
-    const float p = doc["position"] | -1.0f;
-    if (p >= 0.0f && p <= 100.0f) shutters_->command(index, ShutterAction::SetPosition, p, CommandSource::Mqtt);
-    else SC_LOGW(kTag, "Bad position in JSON command");
-    return;
-  }
-  ShutterAction a;
-  if (parseAction(action, a)) shutters_->command(index, a, 0, CommandSource::Mqtt);
-  else SC_LOGW(kTag, "Bad action \"%s\" in JSON command", action);
+  shutters_->command(index, c.action, c.position, CommandSource::Mqtt);
 }
 
 void HaBridge::handleCommand(const char* payload) {
@@ -568,3 +562,5 @@ void HaBridge::handleCommand(const char* payload) {
 }
 
 }  // namespace sc
+
+#endif  // SC_HOME_ASSISTANT

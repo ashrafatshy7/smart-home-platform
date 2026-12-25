@@ -1,4 +1,5 @@
 #pragma once
+// Development build only (core/Build.h).
 // Home Assistant over MQTT: the two covers, all settings (see HaEntities.h),
 // remote learning and diagnostics.
 //

@@ -2,7 +2,8 @@
 # Builds and runs the host unit tests:
 #   RF protocol/decoder, shutter position model, configuration, crypto / identity /
 #   local protocol (shared vectors), STOP gesture + debounce, Wi-Fi provisioning
-#   state machine, LED patterns + paired-app registry, cloud sync building blocks.
+#   state machine, LED patterns + paired-app registry, cloud sync building blocks,
+#   joining an account and cloud commands.
 # ARDUINOJSON_DIR can point to the ArduinoJson library (default: the Arduino sketchbook).
 set -e
 cd "$(dirname "$0")/.."
@@ -23,6 +24,8 @@ c++ $FLAGS test/provisioning_test.cpp src/net/ProvisioningFsm.cpp -o "$OUT/provi
 c++ $FLAGS -Wno-unused-parameter -Itest/shim test/misc_test.cpp src/ui/LedPattern.cpp src/identity/ClientRegistry.cpp \
   src/core/LogLevel.cpp -o "$OUT/misc_test"
 c++ $FLAGS test/sync_test.cpp src/sync/SyncCore.cpp src/device/DeviceModel.cpp -o "$OUT/sync_test"
+c++ $FLAGS -I"$AJ" test/cloud_test.cpp src/cloud/CloudProtocol.cpp src/shutter/JsonCommand.cpp src/core/Sha256.cpp \
+  src/core/Types.cpp -o "$OUT/cloud_test"
 
 echo "== RF protocol =="
 "$OUT/aok_protocol_test"
@@ -47,3 +50,6 @@ echo "== LED patterns, paired apps =="
 echo
 echo "== Cloud sync =="
 "$OUT/sync_test"
+echo
+echo "== Cloud account and commands =="
+"$OUT/cloud_test"

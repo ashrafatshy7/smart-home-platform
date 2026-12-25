@@ -5,7 +5,10 @@
 #include <ArduinoJson.h>
 #include <strings.h>
 
+#include "../cloud/CloudLink.h"
+#include "../cloud/CloudServer.h"
 #include "../config/ConfigStore.h"
+#include "../core/Build.h"
 #include "../core/Hex.h"
 #include "../core/Log.h"
 #include "../core/System.h"
@@ -54,7 +57,13 @@ void SerialConsole::help() {
       "  set <json>                        merge JSON into the configuration, then restart\n"
       "                                    e.g. set {\"shutters\":[{\"travel_up_s\":24.5}]}\n"
       "  wifi <ssid> [password]            set the Wi-Fi network, then restart\n"
-      "  mqtt <host> [port] [user] [pass]  set the MQTT broker, then restart\n"
+#if SC_HOME_ASSISTANT
+      "  mqtt <host> [port] [user] [pass]  set the Home Assistant broker, then restart\n"
+#endif
+      "  cloud                             server, account and the line for the factory list\n"
+#if !SC_PRODUCTION
+      "  cloud <token>                     join an account without the app (server: npm run try)\n"
+#endif
       "  loglevel <debug|info|warn|error>  change the log level now (not saved)\n"
       "  pairing                           device ID, setup code and AP password (keep private)\n"
       "  provision <ez|ap|stop>            start EZ mode / AP mode, or stop and restore the saved network\n"
@@ -80,9 +89,9 @@ bool SerialConsole::parseShutter(const char* arg, uint8_t& index) {
 void SerialConsole::status() {
   io_->printf("%s %s, uptime %lu s, free heap %lu\n", kFirmwareName, kFirmwareVersion,
               static_cast<unsigned long>(millis() / 1000), static_cast<unsigned long>(ESP.getFreeHeap()));
-  io_->printf("Wi-Fi: %s, IP %s, AP %s, RSSI %d | MQTT: %s\n", ctx_.wifi->stateName(), ctx_.wifi->ip().toString().c_str(),
+  io_->printf("Wi-Fi: %s, IP %s, AP %s, RSSI %d | Home Assistant: %s\n", ctx_.wifi->stateName(), ctx_.wifi->ip().toString().c_str(),
               ctx_.wifi->apActive() ? ctx_.wifi->apIp().toString().c_str() : "off", ctx_.wifi->rssi(),
-              ctx_.mqtt->configured() ? ctx_.mqtt->stateName() : "not used");
+              ctx_.mqtt && ctx_.mqtt->configured() ? ctx_.mqtt->stateName() : "not used");
   const ProvisioningFsm& fsm = ctx_.wifi->fsm();
   io_->printf("Device %s | paired apps %u | pairing %s", ctx_.identity->deviceId(), ctx_.clients->count(),
               fsm.pairingOpen() ? "open" : "closed");
@@ -90,7 +99,8 @@ void SerialConsole::status() {
   if (fsm.lastError()[0]) io_->printf(" | last error: %s", fsm.lastError());
   io_->println();
   if (ctx_.sync)
-    io_->printf("Cloud sync: %s, state revision %llu\n", toString(ctx_.sync->cloudSync()),
+    io_->printf("Cloud: %s, %s | sync %s, state revision %llu\n", ctx_.cloud->stateName(),
+                ctx_.cloud->mqtt().stateName(), toString(ctx_.sync->cloudSync()),
                 static_cast<unsigned long long>(ctx_.sync->revision()));
   for (uint8_t i = 0; i < ctx_.shutters->count(); ++i) {
     const Shutter& s = ctx_.shutters->shutter(i);
@@ -175,6 +185,29 @@ void SerialConsole::pairing() {
               id.deviceId(), kDeviceType, code, id.apSsid(), apPass);
   io_->println("Keep the setup code and AP password private: they prove ownership. Type the device ID and setup code in the app.");
   memset(code, 0, sizeof(code));
+}
+
+// The factory list on the server holds the device ID and the hash of its key; the
+// key itself is never shown.
+void SerialConsole::cloud(const char* token) {
+#if !SC_PRODUCTION
+  if (token) {
+    const char* why = "";
+    if (!ctx_.cloud->bind(token, why)) io_->printf("Cannot join: %s\n", why);
+    return;
+  }
+#else
+  (void)token;
+#endif
+  io_->printf("Server:      %s (%s build)\nAccount:     %s%s%s\nConnection:  %s\n", kApiUrl, kBuildName,
+              ctx_.cloud->stateName(), ctx_.cloud->lastError()[0] ? ": " : "", ctx_.cloud->lastError(),
+              ctx_.cloud->mqtt().stateName());
+  uint8_t key[32];
+  if (!ctx_.identity->cloudKey(key)) return;
+  char hash[65];
+  cloud::keyHashHex(key, hash);
+  memset(key, 0, sizeof(key));
+  io_->printf("Factory list: %s %s\n", ctx_.identity->deviceId(), hash);
 }
 
 void SerialConsole::provision(const char* arg) {
@@ -265,6 +298,8 @@ void SerialConsole::execute(char* line) {
     ctx_.shutters->startLearn(index, button, millis());
   } else if (!strcasecmp(cmd, "pairing")) {
     pairing();
+  } else if (!strcasecmp(cmd, "cloud")) {
+    cloud(next());
   } else if (!strcasecmp(cmd, "provision")) {
     provision(next());
   } else if (!strcasecmp(cmd, "clients")) {
@@ -296,6 +331,7 @@ void SerialConsole::execute(char* line) {
     String json;
     serializeJson(p, json);
     applyPatch(json.c_str());
+#if SC_HOME_ASSISTANT
   } else if (!strcasecmp(cmd, "mqtt")) {
     const char* host = next();
     if (!host) {
@@ -313,6 +349,7 @@ void SerialConsole::execute(char* line) {
     String json;
     serializeJson(p, json);
     applyPatch(json.c_str());
+#endif
   } else if (!strcasecmp(cmd, "loglevel")) {
     LogLevel l;
     if (parseLogLevel(next(), l)) Log::setLevel(l);

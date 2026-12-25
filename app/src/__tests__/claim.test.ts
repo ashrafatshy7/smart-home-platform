@@ -4,7 +4,7 @@ import { claimDevice, HttpError } from '../lib/protocol/http';
 import { V } from './vectors';
 
 jest.mock('../lib/crypto/random', () => ({
-  randomHex: () => require('../../../docs/protocol-test-vectors.json').protocol.cnonce,
+  randomHex: () => require('../../../esp32c6/docs/protocol-test-vectors.json').protocol.cnonce,
   randomBytes: (n: number) => new Uint8Array(n),
 }));
 

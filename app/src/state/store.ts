@@ -39,8 +39,11 @@ export type Settings = {
   haUrl: string; // Home Assistant address for remote control ('' = not used); the token is in secure storage
 };
 
-// How a device is reached right now: directly on the local network, or through Home Assistant.
+// How a device is reached right now: the device's own local session, or the
+// cloud path (Home Assistant + MQTT).
 export type Via = 'local' | 'remote';
+// What the connection indicator shows (lib/net/route.ts).
+export type Link = 'local' | 'cloud' | 'offline' | 'pending';
 
 type Persisted = {
   devices: Record<string, Device>;
@@ -52,6 +55,7 @@ type Live = {
   status: Record<string, ConnStatus>;
   live: Record<string, DeviceState>;
   via: Record<string, Via>;
+  link: Record<string, Link>;
 };
 
 type Actions = {
@@ -65,6 +69,7 @@ type Actions = {
   setStatus: (id: string, s: ConnStatus) => void;
   setLive: (id: string, s: DeviceState) => void;
   setVia: (id: string, v: Via) => void;
+  setLink: (id: string, l: Link) => void;
 };
 
 export type AppState = Persisted & Live & Actions;
@@ -87,6 +92,7 @@ export const useApp = create<AppState>()(
       status: {},
       live: {},
       via: {},
+      link: {},
       upsertDevice: (d) => set((s) => ({ devices: { ...s.devices, [d.deviceId]: d } })),
       updateDevice: (id, patch) =>
         set((s) => (s.devices[id] ? { devices: { ...s.devices, [id]: { ...s.devices[id], ...patch } } } : s)),
@@ -96,11 +102,13 @@ export const useApp = create<AppState>()(
           const status = { ...s.status };
           const live = { ...s.live };
           const via = { ...s.via };
+          const link = { ...s.link };
           delete devices[id];
           delete status[id];
           delete live[id];
           delete via[id];
-          return { devices, status, live, via };
+          delete link[id];
+          return { devices, status, live, via, link };
         }),
       addRoom: (r) => set((s) => ({ rooms: [...s.rooms, r] })),
       updateRoom: (id, patch) => set((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? { ...r, ...patch } : r)) })),
@@ -115,6 +123,7 @@ export const useApp = create<AppState>()(
       setStatus: (id, st) => set((s) => (s.status[id] === st ? s : { status: { ...s.status, [id]: st } })),
       setLive: (id, st) => set((s) => ({ live: { ...s.live, [id]: st } })),
       setVia: (id, v) => set((s) => (s.via[id] === v ? s : { via: { ...s.via, [id]: v } })),
+      setLink: (id, l) => set((s) => (s.link[id] === l ? s : { link: { ...s.link, [id]: l } })),
     }),
     {
       name: 'smarthome-app',

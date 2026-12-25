@@ -3,9 +3,12 @@ import {
   apSsidFor,
   base32,
   derivePairingSecrets,
+  ezClaimKey,
+  ezSessionId,
   formatSetupCode,
   normalizeSetupCode,
 } from '../lib/crypto/pairing';
+import { claimProof } from '../lib/protocol/auth';
 import { V } from './vectors';
 
 describe('HMAC-SHA256', () => {
@@ -57,3 +60,15 @@ describe('setup code and identity', () => {
   });
 });
 
+describe('EZ mode without a setup code', () => {
+  it('derives the same session tag and claim key as the firmware', () => {
+    expect(ezSessionId(V.ezSession.sessionHex, V.deviceId)).toBe(V.ezSession.sessionIdHex);
+    expect(toHex(ezClaimKey(V.ezSession.sessionHex, V.deviceId))).toBe(V.ezSession.claimKeyHex);
+    const proof = claimProof(ezClaimKey(V.ezSession.sessionHex, V.deviceId), V.deviceId, V.protocol.clientId, V.protocol.nonce, V.protocol.cnonce);
+    expect(proof).toBe(V.ezSession.claimProof);
+  });
+  it('another session or device gives other values', () => {
+    expect(ezSessionId('ffeeddccbbaa99887766554433221100', V.deviceId)).not.toBe(V.ezSession.sessionIdHex);
+    expect(ezSessionId(V.ezSession.sessionHex, 'C6-00000001')).not.toBe(V.ezSession.sessionIdHex);
+  });
+});

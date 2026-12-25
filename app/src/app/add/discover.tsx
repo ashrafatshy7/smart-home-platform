@@ -36,7 +36,8 @@ export default function Discovery() {
     return () => abort.current?.abort();
   }, [run]);
 
-  const open = (f: Found) => router.push({ pathname: '/add', params: { id: f.info.deviceId, host: f.host } });
+  // A device already on this Wi-Fi: pairing it needs its setup code.
+  const open = (f: Found) => router.push({ pathname: '/add/code', params: { id: f.info.deviceId, host: f.host } });
 
   return (
     <Screen>

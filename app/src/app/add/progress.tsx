@@ -61,7 +61,9 @@ export default function Progress() {
   }, []);
 
   useEffect(() => {
-    if (!info || !method || (method !== 'claim' && !network)) {
+    // EZ mode needs no device ID or setup code; AP mode and "already on my
+    // Wi-Fi" use the typed ones.
+    if (!method || (method !== 'ez' && !info) || (method !== 'claim' && !network)) {
       router.back();
       return;
     }
@@ -80,26 +82,28 @@ export default function Progress() {
     (async () => {
       const app = useApp.getState();
       const params: FlowParams = {
-        deviceId: info.deviceId,
-        secrets: derivePairingSecrets(info.setupCode, info.deviceId),
-        apSsid: apSsidFor(info.deviceId),
+        deviceId: method === 'ez' ? null : info!.deviceId,
+        secrets: method === 'ez' || !info ? null : derivePairingSecrets(info.setupCode, info.deviceId),
+        apSsid: info ? apSsidFor(info.deviceId) : '',
         network: network ?? { ssid: '', password: '' },
         clientId: await getClientId(),
         clientName: cleanName(app.settings.clientName || (Platform.OS === 'ios' ? 'iPhone' : 'Android'), CLIENT_NAME_BYTES),
         sessionHex: randomHex(16),
       };
-      const hints = host ? [host] : app.devices[info.deviceId]?.host ? [app.devices[info.deviceId].host] : [];
+      const knownHost = info ? app.devices[info.deviceId]?.host : undefined;
+      const hints = host ? [host] : knownHost ? [knownHost] : [];
       const result: FlowResult =
         method === 'ap'
           ? await runAp(params, realDeps, emit, ac.signal)
           : method === 'claim'
             ? await runClaimOnly(params, realDeps, emit, ac.signal, hints)
             : await runEz(params, realDeps, emit, ac.signal);
-      await saveDeviceKey(info.deviceId, result.clientKey);
-      const prev = app.devices[info.deviceId];
+      const deviceId = result.info.deviceId; // EZ mode: learned from the device itself
+      await saveDeviceKey(deviceId, result.clientKey);
+      const prev = app.devices[deviceId];
       app.upsertDevice({
-        deviceId: info.deviceId,
-        name: cleanName(result.state?.name || result.info.name || info.deviceId, DEVICE_NAME_BYTES),
+        deviceId,
+        name: cleanName(result.state?.name || result.info.name || deviceId, DEVICE_NAME_BYTES),
         type: result.info.deviceType,
         model: result.info.model,
         firmware: result.info.firmwareVersion,
@@ -112,7 +116,7 @@ export default function Progress() {
         favorite: prev?.favorite ?? true,
         addedAt: prev?.addedAt ?? Date.now(),
       });
-      if (result.state) app.setLive(info.deviceId, result.state);
+      if (result.state) app.setLive(deviceId, result.state);
       haptic.success();
       usePairing.getState().finish(result);
       router.replace('/add/done');
@@ -151,8 +155,9 @@ export default function Progress() {
                 icon="swap-horizontal"
                 kind={fallbackPref ? 'primary' : 'secondary'}
                 onPress={() => {
+                  // AP mode is protected by the setup code: ask for it first.
                   setMethod('ap');
-                  router.replace('/add/ap');
+                  router.replace(info ? '/add/ap' : { pathname: '/add/code', params: { next: 'ap' } });
                 }}
               />
             ) : null}
@@ -165,7 +170,7 @@ export default function Progress() {
                 icon="keypad-outline"
                 onPress={() => {
                   usePairing.setState({ info: null });
-                  router.dismissTo('/add');
+                  router.replace({ pathname: '/add/code', params: method === 'ap' ? { next: 'ap' } : {} });
                 }}
               />
             ) : null}

@@ -12,11 +12,12 @@ import { locateDevice } from '../discovery/discovery';
 import { HaError } from '../ha/client';
 import { HaRemote } from '../ha/remote';
 import { backoffMs } from './backoff';
-import { DeviceConnection, type Reply, RequestError } from '../protocol/connection';
+import { linkOf } from './route';
+import { type ConnStatus, DeviceConnection, type Reply, RequestError } from '../protocol/connection';
 import { getInfo } from '../protocol/http';
 import { type ChannelState, type DeviceState, parseState, type ShutterAction } from '../protocol/types';
 import { deleteDeviceKey, getClientId, loadDeviceKey, loadHaToken } from '../../state/secure';
-import { type Device, useApp } from '../../state/store';
+import { type Device, useApp, type Via } from '../../state/store';
 
 export const haRemote = new HaRemote(async () => {
   const url = useApp.getState().settings.haUrl;
@@ -45,8 +46,9 @@ type Entry = {
   attempt: number;
   timer: ReturnType<typeof setTimeout> | null;
   connecting: boolean;
+  status: ConnStatus;
+  via?: Via;
 };
-
 
 class DeviceManager {
   private entries = new Map<string, Entry>();
@@ -79,10 +81,31 @@ class DeviceManager {
   private entry(id: string): Entry {
     let e = this.entries.get(id);
     if (!e) {
-      e = { conn: null, remote: false, attempt: 0, timer: null, connecting: false };
+      e = { conn: null, remote: false, attempt: 0, timer: null, connecting: false, status: 'idle' };
       this.entries.set(id, e);
     }
     return e;
+  }
+
+  private setStatus(id: string, s: ConnStatus) {
+    this.entry(id).status = s;
+    this.publish(id);
+  }
+
+  private setVia(id: string, v: Via) {
+    this.entry(id).via = v;
+    this.publish(id);
+  }
+
+  // What the screens show: status, how the device is reached, and the indicator.
+  private publish(id: string) {
+    const e = this.entries.get(id);
+    const app = useApp.getState();
+    if (!e || !app.devices[id]) return;
+    app.setStatus(id, e.status);
+    if (e.via) app.setVia(id, e.via);
+    const online = e.status === 'online';
+    app.setLink(id, linkOf({ local: online && !e.remote, remote: online && e.remote }, app.live[id]?.net.cloud));
   }
 
   connectAll(now: boolean) {
@@ -107,7 +130,7 @@ class DeviceManager {
       e.conn?.close();
       e.conn = null;
       e.remote = false;
-      useApp.getState().setStatus(id, 'idle');
+      this.setStatus(id, 'idle');
     }
     haRemote.close();
   }
@@ -127,7 +150,7 @@ class DeviceManager {
     for (const [id, e] of this.entries) {
       if (!e.remote) continue;
       e.remote = false;
-      useApp.getState().setStatus(id, 'offline');
+      this.setStatus(id, 'offline');
     }
     this.connectAll(true);
   }
@@ -139,7 +162,7 @@ class DeviceManager {
     e.conn?.close();
     e.conn = null;
     const names = Object.fromEntries((useApp.getState().live[id]?.channels ?? []).map((c) => [c.ch, c.name]));
-    if (!e.remote) useApp.getState().setStatus(id, 'connecting');
+    if (!e.remote) this.setStatus(id, 'connecting');
     e.remote = true;
     try {
       await haRemote.attach(
@@ -148,15 +171,15 @@ class DeviceManager {
           onChannels: (channels, available) => {
             if (!this.entries.get(id)?.remote) return;
             const s = useApp.getState();
-            s.setVia(id, 'remote');
+            this.setVia(id, 'remote');
             s.setLive(id, remoteState(id, s.live[id], s.devices[id], channels));
-            s.setStatus(id, available ? 'online' : 'offline');
+            this.setStatus(id, available ? 'online' : 'offline');
           },
           onClosed: () => {
             const en = this.entries.get(id);
             if (!en?.remote) return;
             en.remote = false;
-            useApp.getState().setStatus(id, 'offline');
+            this.setStatus(id, 'offline');
             this.schedule(id);
           },
         },
@@ -189,7 +212,7 @@ class DeviceManager {
     try {
       const key = await loadDeviceKey(id);
       if (!key) {
-        app.setStatus(id, 'unauthorized');
+        this.setStatus(id, 'unauthorized');
         return;
       }
       // Look for the device on the local network (only when the phone is on Wi-Fi / Ethernet).
@@ -211,7 +234,7 @@ class DeviceManager {
       if (!host) {
         // Not reachable locally (away from home): try Home Assistant.
         if (await this.connectRemote(id)) return;
-        app.setStatus(id, 'offline');
+        this.setStatus(id, 'offline');
         this.schedule(id);
         return;
       }
@@ -227,11 +250,12 @@ class DeviceManager {
         clientKey: key,
         onStatus: (s) => {
           if (this.entries.get(id)?.conn !== conn) return;
-          useApp.getState().setStatus(id, s);
+          this.setStatus(id, s);
           if (s === 'offline') this.schedule(id);
         },
         onState: (st) => {
           useApp.getState().setLive(id, st);
+          this.publish(id); // the device's cloud sync state may have changed
           if (st.name && st.name !== useApp.getState().devices[id]?.name) {
             // renamed elsewhere (another phone, Home Assistant, web page)
             useApp.getState().updateDevice(id, { name: st.name });
@@ -241,13 +265,14 @@ class DeviceManager {
       e.conn = conn;
       await conn.open(host);
       e.attempt = 0;
-      useApp.getState().setVia(id, 'local');
+      this.setVia(id, 'local');
       const reply = await conn.request('state');
       const st = parseState(reply.state);
       if (st) useApp.getState().setLive(id, st);
+      this.publish(id);
     } catch (err) {
       if (err instanceof RequestError && err.code === 'unauthorized') {
-        useApp.getState().setStatus(id, 'unauthorized');
+        this.setStatus(id, 'unauthorized');
       } else {
         this.schedule(id);
       }
@@ -287,7 +312,7 @@ class DeviceManager {
     return p;
   }
 
-  shutter(id: string, ch: number | 'all', action: ShutterAction, position?: number) {
+  shutter(id: string, ch: number | 'all', action: ShutterAction, position?: number): Promise<Reply> {
     return this.request(id, 'shutter', position === undefined ? { ch, action } : { ch, action, position });
   }
 

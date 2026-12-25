@@ -49,17 +49,18 @@ class SmarthomeNativeModule : Module() {
       val reserved = hexToBytes(reservedDataHex) ?: throw InvalidArgumentException("reservedDataHex must be hex")
       if (ssidBytes.isEmpty() || ssidBytes.size > 32) throw InvalidArgumentException("ssid must be 1 to 32 bytes")
       if (passwordBytes.size > 64) throw InvalidArgumentException("password must be at most 64 bytes")
-      if (keyBytes.size != 16) throw InvalidArgumentException("aesKey must be 16 bytes")
+      // Empty: no encryption (EZ mode without a setup code); otherwise AES-128.
+      if (keyBytes.isNotEmpty() && keyBytes.size != 16) throw InvalidArgumentException("aesKey must be empty or 16 bytes")
       if (reserved.size > 64) throw InvalidArgumentException("reserved data must be at most 64 bytes")
 
       stopEsptouch()
-      val request = EspProvisioningRequest.Builder(context)
+      val builder = EspProvisioningRequest.Builder(context)
         .setSSID(ssidBytes)
         .setBSSID(macToBytes(bssid) ?: ByteArray(6))
         .setPassword(passwordBytes)
         .setReservedData(reserved)
-        .setAESKey(keyBytes)
-        .build()
+      if (keyBytes.isNotEmpty()) builder.setAESKey(keyBytes)
+      val request = builder.build()
 
       val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
       multicastLock = wifi.createMulticastLock("smarthome-esptouch").apply {

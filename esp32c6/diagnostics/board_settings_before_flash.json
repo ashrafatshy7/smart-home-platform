@@ -1,0 +1,9 @@
+{
+  "_comment": "Settings read from the board (serial command 'config') on 2026-12-24 before flashing the 8 MB build. Only values that differ from Defaults.cpp. The MQTT password is masked by the firmware and is not here.",
+  "shutters": [
+    {"travel_up_s": 5, "travel_down_s": 5, "relay": {"up_active_high": false}},
+    {"travel_up_s": 5, "travel_down_s": 5}
+  ],
+  "mqtt": {"host": "192.168.1.2", "port": 1883, "user": "MQTT_Server"},
+  "led": {"brightness": 255}
+}

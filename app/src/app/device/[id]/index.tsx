@@ -22,6 +22,7 @@ export default function DeviceDetails() {
   const status = useApp((s) => s.status[id]);
   const live = useApp((s) => s.live[id]);
   const via = useApp((s) => s.via[id]);
+  const link = useApp((s) => s.link[id]);
   const room = useApp((s) => s.rooms.find((r) => r.id === s.devices[id]?.roomId));
   const statusText = useStatusText();
   if (!device) return null;
@@ -37,7 +38,7 @@ export default function DeviceDetails() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
           <StatusDot status={status ?? 'idle'} />
           <Text variant="bodyStrong" style={{ flex: 1 }}>
-            {statusText(status, via)}
+            {statusText(status, via, link)}
             {room ? ` · ${room.name}` : ''}
           </Text>
           {online ? <ShutterControls deviceId={id} ch="all" /> : null}

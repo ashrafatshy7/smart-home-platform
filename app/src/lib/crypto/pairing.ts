@@ -78,3 +78,17 @@ export function derivePairingSecrets(code: string, deviceId: string): PairingSec
     claimKey: derive(code, deviceId, 'claim-key'),
   };
 }
+
+// EZ mode without a setup code (docs/PROTOCOL.md): the 16 random bytes the app
+// sends as ESPTouch reserved data are the claim secret of that one attempt.
+//   public tag = hex(HMAC(sessionHex, "ez-session-id|" + deviceId)[0..8])  (/api/v1/info provSessionId)
+//   claim key  =     HMAC(sessionHex, "ez-claim-key|"  + deviceId)
+const bytesHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+
+export function ezSessionId(sessionHex: string, deviceId: string): string {
+  return bytesHex(derive(sessionHex, deviceId, 'ez-session-id').subarray(0, 8));
+}
+
+export function ezClaimKey(sessionHex: string, deviceId: string): Uint8Array {
+  return derive(sessionHex, deviceId, 'ez-claim-key');
+}

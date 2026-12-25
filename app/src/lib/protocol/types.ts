@@ -13,7 +13,7 @@ export type DeviceInfo = {
   positionEstimated: boolean;
   claimed: boolean;
   pairing: boolean;
-  provSession?: string;
+  provSessionId?: string; // EZ mode: tag of the app's session bytes (see ezSessionId)
 };
 
 export type Motion = 'opening' | 'closing' | 'idle';
@@ -35,6 +35,8 @@ export type NetState = {
   ip: string;
   mqtt: 'off' | 'connected' | 'disconnected';
   pairing: boolean;
+  // Firmware 3.0+: whether the cloud (MQTT broker) has the latest state.
+  cloud?: 'off' | 'synced' | 'pending' | 'disconnected';
 };
 
 export type DeviceState = {
@@ -69,7 +71,7 @@ export function parseInfo(v: unknown): DeviceInfo | null {
     positionEstimated: v.positionEstimated === true,
     claimed: v.claimed === true,
     pairing: v.pairing === true,
-    provSession: typeof v.provSession === 'string' && /^[0-9a-f]{32}$/.test(v.provSession) ? v.provSession : undefined,
+    provSessionId: typeof v.provSessionId === 'string' && /^[0-9a-f]{16}$/.test(v.provSessionId) ? v.provSessionId : undefined,
   };
 }
 
@@ -104,6 +106,10 @@ export function parseState(v: unknown): DeviceState | null {
       ip: str(net.ip, 46),
       mqtt,
       pairing: net.pairing === true,
+      cloud:
+        net.cloud === 'off' || net.cloud === 'synced' || net.cloud === 'pending' || net.cloud === 'disconnected'
+          ? net.cloud
+          : undefined,
     },
     channels: v.channels.map(parseChannel).filter((c): c is ChannelState => c !== null),
   };

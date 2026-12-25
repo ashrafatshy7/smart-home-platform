@@ -85,6 +85,7 @@ function Navigation() {
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="add/index" options={{ title: t('add.title'), presentation: 'modal' }} />
+        <Stack.Screen name="add/code" options={{ title: t('add.title') }} />
         <Stack.Screen name="add/discover" options={{ title: t('discovery.title') }} />
         <Stack.Screen name="add/wifi" options={{ title: t('wifi.title') }} />
         <Stack.Screen name="add/ez" options={{ title: t('ez.title') }} />

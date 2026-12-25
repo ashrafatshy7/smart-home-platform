@@ -210,7 +210,8 @@ export default function DeviceSettings() {
               confirm(t('deviceSettings.changeWifi'), t('deviceSettings.changeWifiBody'), () =>
                 deviceManager.request(id, 'provision', { mode: 'softap' }).then(() => {
                   haptic.success();
-                  router.push('/add');
+                  // The device is in AP mode now; AP mode is protected by its setup code.
+                  router.push({ pathname: '/add/code', params: { id, next: 'ap' } });
                 }, fail),
               )
             }

@@ -83,22 +83,25 @@ export class NotFoundError extends Error {
 
 // One device by its ID: known addresses first, then mDNS, then the subnet scan;
 // repeated until timeoutMs (a freshly provisioned device needs a few seconds).
+// `match` is a device ID, or a test on the device's info (EZ mode: the device
+// that reports this app's session tag).
 export async function locateDevice(
-  deviceId: string,
+  match: string | ((info: DeviceInfo) => boolean),
   { signal, timeoutMs = 45000, hints = [] }: Options & { hints?: string[] },
 ): Promise<Found> {
+  const isIt = typeof match === 'string' ? (i: DeviceInfo) => i.deviceId === match : match;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !signal?.aborted) {
     for (const host of hints) {
       const info = await getInfo(host, 2000);
-      if (info?.deviceId === deviceId) return { host, info, via: 'known' };
+      if (info && isIt(info)) return { host, info, via: 'known' };
     }
     const inner = new AbortController();
     const abort = () => inner.abort();
     signal?.addEventListener('abort', abort);
     let hit: Found | null = null;
     const take = (f: Found) => {
-      if (f.info.deviceId === deviceId && !hit) {
+      if (isIt(f.info) && !hit) {
         hit = f;
         inner.abort();
       }

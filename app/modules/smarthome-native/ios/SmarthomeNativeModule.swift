@@ -29,7 +29,8 @@ public class SmarthomeNativeModule: Module {
     // ssid / password as UTF-8, bssid "aa:bb:cc:dd:ee:ff" (or empty), aesKey 16 characters,
     // reservedDataHex up to 64 bytes (the app's session id).
     AsyncFunction("esptouchStart") { (ssid: String, bssid: String, password: String, aesKey: String, reservedDataHex: String) in
-      guard aesKey.utf8.count == 16 else { throw InvalidArgument("aesKey must be 16 characters") }
+      // Empty: no encryption (EZ mode without a setup code); otherwise a 16-character AES-128 key.
+      guard aesKey.isEmpty || aesKey.utf8.count == 16 else { throw InvalidArgument("aesKey must be empty or 16 characters") }
       guard let ssidData = ssid.data(using: .utf8), ssidData.count >= 1, ssidData.count <= 32 else {
         throw InvalidArgument("ssid must be 1 to 32 bytes")
       }
@@ -46,7 +47,7 @@ public class SmarthomeNativeModule: Module {
       request.password = passwordData
       request.reservedData = reserved
       request.aesKey = aesKey
-      request.securityVer = 2  // SECURITY_V2: AES-128 with the device key
+      request.securityVer = 2  // SECURITY_V2 when aesKey is set (the library sends unencrypted without a key)
       let session = EsptouchSession(
         onResult: { [weak self] address, bssid in
           self?.sendEvent("onEsptouchResult", ["address": address, "bssid": bssid])
@@ -104,7 +105,7 @@ public class SmarthomeNativeModule: Module {
   }
 }
 
-final class InvalidArgument: GenericException<String> {
+final class InvalidArgument: GenericException<String>, @unchecked Sendable {
   override var reason: String { "Invalid argument: \(param)" }
 }
 

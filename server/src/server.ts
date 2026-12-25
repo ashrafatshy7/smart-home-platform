@@ -14,6 +14,13 @@ import { deviceRoutes } from './devices.js';
 import { ApiError } from './errors.js';
 import { Live } from './live.js';
 
+// The proxy in front says how a request reached it. Plain HTTP there is refused.
+// Without a proxy (running on your own computer) only development goes on.
+export function cameEncrypted(env: Config['APP_ENV'], forwardedProto: string | string[] | undefined) {
+  if (forwardedProto === undefined) return env === 'development';
+  return String(forwardedProto).split(',')[0]!.trim() === 'https';
+}
+
 export async function startServer(c: Config) {
   const db = openDb(c);
   db.on('error', (e) => console.error('database:', e.message));
@@ -27,14 +34,11 @@ export async function startServer(c: Config) {
   const http = createServer(app);
   const live = new Live();
   const auth = new Auth(db, c, live);
-  // The proxy in front says how the request reached it. Plain HTTP there means a
-  // wrong setup: refuse it, so that it is noticed.
-  const needHttps = c.PUBLIC_URL.startsWith('https://');
-  const allowed = (req: IncomingMessage) => !needHttps || String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]?.trim() === 'https';
+  const allowed = (req: IncomingMessage) => cameEncrypted(c.APP_ENV, req.headers['x-forwarded-proto']);
   bus.on('update', (u) => live.send(u));
   live.attach(http, (token) => auth.verify(token), allowed);
 
-  app.set('trust proxy', c.trustProxy);
+  app.set('trust proxy', c.TRUST_PROXY);
   app.use(helmet());
   app.get('/health', async (_req, res) => {
     await db.query('SELECT 1');

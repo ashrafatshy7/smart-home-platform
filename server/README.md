@@ -17,16 +17,16 @@ There is no Home Assistant in this server, in either environment.
 
 Needs Node.js 22 or newer, a PostgreSQL database and an MQTT broker, one of each for development and for production.
 
-1. Write the addresses and logins into `.env.development` and `.env.production` (`.env.example` explains the seven values). These files are not in git. On a hosting service, put the same names on its settings page instead.
+1. Write the addresses and logins into `.env.development` and `.env.production` (`.env.example` explains the six values). These files are not in git. On a hosting service, put the same names on its settings page instead.
 2. `npm install`
 3. `npm run dev` runs the server on this computer with the development values. On the real server: `npm run build`, then `npm start`.
 4. Write the address of each Express server into `esp32c6/shutter_controller/src/cloud/CloudServer.h`.
 
-The code is the same in both environments and the data is completely separate. A token of one is not accepted by the other. Connections are always encrypted: the server does not start with an MQTT address that is not `mqtts://` or, in production, a public address that is not `https://`, and it never uses a remote database without a trusted certificate. Production also accepts only controllers from the factory list.
+The code is the same in both environments and the data is completely separate. A token of one is not accepted by the other. Connections are always encrypted: the server does not start with an MQTT address that is not `mqtts://`, production refuses requests that did not come over https, and the server never uses a remote database without a trusted certificate. Production also accepts only controllers from the factory list.
 
 **The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator.
 
-To try a real controller without the app: `npm run try -- C6-XXXXXXXX`.
+To try a real controller without the app: `npm run try -- C6-XXXXXXXX https://<address of the server>`.
 
 `npm test` needs a separate PostgreSQL and Mosquitto, named in `.env.test`. Never your real servers.
 

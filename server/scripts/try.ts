@@ -1,5 +1,6 @@
 // Development: tries a real controller with this server, without the app.
-//   npm run try -- C6-XXXXXXXX        (the ID is in the serial command "status")
+//   npm run try -- C6-XXXXXXXX https://api-dev.example.com
+// The ID is in the serial command "status". Without an address: the server on this computer.
 // Prints the line to type in the controller's serial monitor, then shows its state
 // live and sends what you type: open 1 | close 2 | stop all | position 1 40
 import { createInterface } from 'node:readline';
@@ -7,10 +8,10 @@ import { WebSocket } from 'ws';
 
 const id = (process.argv[2] ?? '').toUpperCase();
 if (process.env.APP_ENV !== 'development' || !/^C6-[0-9A-F]{8}$/.test(id)) {
-  console.error('Usage: npm run try -- C6-XXXXXXXX');
+  console.error('Usage: npm run try -- C6-XXXXXXXX [https://address of the server]');
   process.exit(1);
 }
-const base = process.env.PUBLIC_URL!.replace(/\/+$/, '');
+const base = (process.argv[3] ?? `http://localhost:${process.env.PORT || 3000}`).replace(/\/+$/, '');
 let token = '';
 async function call(method: string, path: string, body?: unknown) {
   const r = await fetch(base + path, {

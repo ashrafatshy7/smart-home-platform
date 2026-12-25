@@ -48,7 +48,6 @@ export class Auth {
     try {
       const { payload } = await jwtVerify(token, this.key, {
         algorithms: ['HS256'],
-        issuer: this.c.PUBLIC_URL,
         audience: this.c.APP_ENV,
       });
       sub = payload.sub;
@@ -81,7 +80,6 @@ export class Auth {
     const accessToken = await new SignJWT({ sid: sessionId })
       .setProtectedHeader({ alg: 'HS256' })
       .setSubject(userId)
-      .setIssuer(this.c.PUBLIC_URL)
       .setAudience(this.c.APP_ENV)
       .setIssuedAt()
       .setExpirationTime(`${ACCESS_S}s`)

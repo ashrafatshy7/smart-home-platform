@@ -57,7 +57,7 @@ describe('accounts', () => {
     const none = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${payload}.`;
     const sign = (secret: string, aud: string, exp: string) => {
       const claims = JSON.parse(Buffer.from(payload!, 'base64url').toString());
-      return new SignJWT({ sid: claims.sid }).setProtectedHeader({ alg: 'HS256' }).setSubject(claims.sub).setIssuer(t.c.PUBLIC_URL).setAudience(aud).setExpirationTime(exp).sign(new TextEncoder().encode(secret));
+      return new SignJWT({ sid: claims.sid }).setProtectedHeader({ alg: 'HS256' }).setSubject(claims.sub).setAudience(aud).setExpirationTime(exp).sign(new TextEncoder().encode(secret));
     };
     const good = await sign(t.c.JWT_SECRET, 'development', '1m');
     expect((await t.api('GET', '/v1/devices', undefined, good)).status).toBe(200);

@@ -34,8 +34,8 @@ export async function startTest(overrides: Partial<Config> = {}) {
   await admin.query(`CREATE DATABASE ${name}`);
   const url = new URL(base.DATABASE_URL);
   url.pathname = name;
-  // trustProxy lets every test phone have an address of its own (rate limits).
-  const c: Config = { ...base, trustProxy: 1, ...overrides, DATABASE_URL: url.href, PORT: 0 };
+  // TRUST_PROXY lets every test phone have an address of its own (rate limits).
+  const c: Config = { ...base, TRUST_PROXY: 1, ...overrides, DATABASE_URL: url.href, PORT: 0 };
   const server = await startServer(c);
   const db = new pg.Pool({ connectionString: url.href });
   const devices: Device[] = [];

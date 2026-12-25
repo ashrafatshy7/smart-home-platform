@@ -2,11 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type Config, loadConfig } from '../src/config.js';
 import { openDb } from '../src/db.js';
+import { cameEncrypted } from '../src/server.js';
 import { baseConfig, startTest, type Test } from './harness.js';
 
 const good = {
   APP_ENV: 'production',
-  PUBLIC_URL: 'https://api.shutters.test',
   DATABASE_URL: 'postgres://u:p@db.shutters.test/smarthome',
   MQTT_URL: 'mqtts://mqtt.shutters.test:8883',
   MQTT_USER: 'admin',
@@ -16,11 +16,9 @@ const good = {
 
 describe('production settings', () => {
   it('accepts a complete setup', () =>
-    expect(loadConfig(good)).toMatchObject({ allowUnregisteredDevices: false, trustProxy: 1 }));
+    expect(loadConfig(good)).toMatchObject({ allowUnregisteredDevices: false, TRUST_PROXY: 1 }));
 
   it.each([
-    ['PUBLIC_URL', 'http://api.shutters.test'],
-    ['PUBLIC_URL', ''],
     ['MQTT_URL', 'mqtt://mqtt.shutters.test:1883'],
     ['MQTT_URL', ''],
     ['MQTT_USER', ''],
@@ -57,18 +55,20 @@ describe('production settings', () => {
   });
 });
 
-describe('a server that is reached over HTTPS and knows its factory devices', () => {
+describe('a server that knows its factory devices', () => {
   let t: Test;
-  const strict: Partial<Config> = { PUBLIC_URL: 'https://api.shutters.test', allowUnregisteredDevices: false };
+  const strict: Partial<Config> = { allowUnregisteredDevices: false };
   beforeAll(async () => void (t = await startTest(strict)));
   afterAll(() => t.stop());
 
   it('refuses a request that came over plain HTTP', async () => {
     const url = `http://localhost:${t.port}/v1/auth/login`;
-    for (const headers of [{}, { 'x-forwarded-proto': 'http' }] as Record<string, string>[]) {
-      const r = await fetch(url, { method: 'POST', headers });
-      expect([r.status, await r.json()]).toEqual([403, { error: 'https_required' }]);
-    }
+    const r = await fetch(url, { method: 'POST', headers: { 'x-forwarded-proto': 'http' } });
+    expect([r.status, await r.json()]).toEqual([403, { error: 'https_required' }]);
+    expect(cameEncrypted('production', undefined)).toBe(false); // reached around the proxy
+    expect(cameEncrypted('production', 'http')).toBe(false);
+    expect(cameEncrypted('production', 'https')).toBe(true);
+    expect(cameEncrypted('development', undefined)).toBe(true); // on your own computer
   });
 
   it('accepts only devices from the factory list, with their own secret', async () => {

@@ -7,6 +7,8 @@ import type { Config } from './config.js';
 import { baseTopic } from './topics.js';
 
 const CONTROL = '$CONTROL/dynamic-security/v1';
+const UNSUITABLE =
+  "The MQTT broker does not let this server manage accounts. It needs Mosquitto's dynamic security plugin, and MQTT_USER must be its administrator";
 type Command = { command: string; [k: string]: unknown };
 type Reply = { command: string; error?: string; correlationData?: string };
 
@@ -18,8 +20,8 @@ export class BrokerAdmin {
 
   async start() {
     this.client = await mqtt.connectAsync(this.c.MQTT_URL, {
-      username: this.c.MQTT_ADMIN_USER,
-      password: this.c.MQTT_ADMIN_PASSWORD,
+      username: this.c.MQTT_USER,
+      password: this.c.MQTT_PASSWORD,
       clientId: `admin-${randomUUID()}`,
       ca: this.c.mqttCa,
       rejectUnauthorized: true,
@@ -32,7 +34,9 @@ export class BrokerAdmin {
         if (done) done(r);
       }
     });
-    await this.client.subscribeAsync(`${CONTROL}/response`, { qos: 1 });
+    await this.client.subscribeAsync(`${CONTROL}/response`, { qos: 1 }).catch(() => {
+      throw new Error(UNSUITABLE);
+    });
 
     // What no role allows is denied.
     await this.run({
@@ -46,7 +50,7 @@ export class BrokerAdmin {
     });
     // This server's own everyday account: reads what devices report, sends
     // commands, and has no power over accounts.
-    await this.account(this.c.MQTT_API_USER, this.c.MQTT_API_PASSWORD, [
+    await this.account(this.c.mqttApi.user, this.c.mqttApi.password, [
       { acltype: 'subscribePattern', topic: 'devices/+/state', allow: true },
       { acltype: 'subscribePattern', topic: 'devices/+/status', allow: true },
       { acltype: 'publishClientSend', topic: 'devices/+/+/set', allow: true },
@@ -88,7 +92,7 @@ export class BrokerAdmin {
   private async run(cmd: Command, tolerated?: string): Promise<boolean> {
     const correlationData = randomUUID();
     const reply = new Promise<Reply>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`broker did not answer ${cmd.command}`)), 5000);
+      const timer = setTimeout(() => reject(new Error(`${UNSUITABLE} (no answer to ${cmd.command})`)), 5000);
       this.waiting.set(correlationData, (r) => {
         clearTimeout(timer);
         resolve(r);

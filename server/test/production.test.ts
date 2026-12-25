@@ -7,32 +7,28 @@ import { baseConfig, startTest, type Test } from './harness.js';
 const good = {
   APP_ENV: 'production',
   PUBLIC_URL: 'https://api.shutters.test',
-  TRUST_PROXY: '1',
   DATABASE_URL: 'postgres://u:p@db.shutters.test/smarthome',
   MQTT_URL: 'mqtts://mqtt.shutters.test:8883',
-  MQTT_PUBLIC_URL: 'mqtts://mqtt.shutters.test:8883',
-  MQTT_ADMIN_USER: 'admin',
-  MQTT_ADMIN_PASSWORD: 'x'.repeat(32),
-  MQTT_API_USER: 'api',
-  MQTT_API_PASSWORD: 'y'.repeat(32),
+  MQTT_USER: 'admin',
+  MQTT_PASSWORD: 'x'.repeat(32),
   JWT_SECRET: 'z'.repeat(64),
 };
 
 describe('production settings', () => {
-  it('accepts a complete setup', () => expect(loadConfig(good).ALLOW_UNREGISTERED_DEVICES).toBe(false));
+  it('accepts a complete setup', () =>
+    expect(loadConfig(good)).toMatchObject({ allowUnregisteredDevices: false, trustProxy: 1 }));
 
   it.each([
     ['PUBLIC_URL', 'http://api.shutters.test'],
-    ['TRUST_PROXY', '0'],
+    ['PUBLIC_URL', ''],
     ['MQTT_URL', 'mqtt://mqtt.shutters.test:1883'],
-    ['MQTT_PUBLIC_URL', 'mqtt://mqtt.shutters.test:1883'],
-    ['MQTT_API_USER', 'admin'],
-    ['MQTT_ADMIN_PASSWORD', 'short'],
+    ['MQTT_URL', ''],
+    ['MQTT_USER', ''],
+    ['MQTT_PASSWORD', 'short'],
     ['JWT_SECRET', 'short'],
     ['JWT_SECRET', undefined],
-    ['ALLOW_UNREGISTERED_DEVICES', 'true'],
-    ['DATABASE_URL', 'postgres://CHANGE_ME'],
-    ['PUBLIC_URL', 'https://api.example.com'],
+    ['DATABASE_URL', ''],
+    ['TRUST_PROXY', '0'],
   ])('does not start with %s=%s', (key, value) => {
     expect(() => loadConfig({ ...good, [key]: value })).toThrow(key);
   });
@@ -63,7 +59,7 @@ describe('production settings', () => {
 
 describe('a server that is reached over HTTPS and knows its factory devices', () => {
   let t: Test;
-  const strict: Partial<Config> = { PUBLIC_URL: 'https://api.shutters.test', ALLOW_UNREGISTERED_DEVICES: false };
+  const strict: Partial<Config> = { PUBLIC_URL: 'https://api.shutters.test', allowUnregisteredDevices: false };
   beforeAll(async () => void (t = await startTest(strict)));
   afterAll(() => t.stop());
 

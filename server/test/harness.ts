@@ -1,5 +1,6 @@
-// Runs the real server against the real development database and broker
-// (`npm run services`), in a database of its own that is deleted afterwards.
+// Runs the real server against a real PostgreSQL and Mosquitto (dynamic security
+// plugin), named in .env.test. Never your development or production servers: the
+// tests create and delete databases and broker accounts.
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import mqtt, { type IClientOptions, type MqttClient } from 'mqtt';
@@ -10,7 +11,7 @@ import { type Config, loadConfig } from '../src/config.js';
 import { sha256 } from '../src/crypto.js';
 import { startServer } from '../src/server.js';
 
-process.loadEnvFile('.env.development');
+process.loadEnvFile('.env.test');
 export const baseConfig = () => loadConfig(process.env);
 export const password = 'correct horse battery';
 let addresses = 0;
@@ -33,8 +34,8 @@ export async function startTest(overrides: Partial<Config> = {}) {
   await admin.query(`CREATE DATABASE ${name}`);
   const url = new URL(base.DATABASE_URL);
   url.pathname = name;
-  // TRUST_PROXY lets every test phone have an address of its own (rate limits).
-  const c: Config = { ...base, TRUST_PROXY: 1, ...overrides, DATABASE_URL: url.href, PORT: 0, TLS_PORT: 0 };
+  // trustProxy lets every test phone have an address of its own (rate limits).
+  const c: Config = { ...base, trustProxy: 1, ...overrides, DATABASE_URL: url.href, PORT: 0 };
   const server = await startServer(c);
   const db = new pg.Pool({ connectionString: url.href });
   const devices: Device[] = [];
@@ -52,7 +53,6 @@ export async function startTest(overrides: Partial<Config> = {}) {
   const t = {
     c,
     port: server.port,
-    tlsPort: server.tlsPort,
     db,
     api,
     // A phone that is signed in.
@@ -91,7 +91,8 @@ export async function startTest(overrides: Partial<Config> = {}) {
       await broker.stop();
       await server.stop();
       await db.end();
-      await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+      // The last connections close a moment after end().
+      await waitFor('database deleted', () => admin.query(`DROP DATABASE ${name}`).then(() => true, () => false));
       await admin.end();
     },
   };

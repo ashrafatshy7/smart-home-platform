@@ -63,7 +63,7 @@ void App::setup() {
     snprintf(uri, sizeof(uri), "mqtt://%s:%u", config_.mqtt.host, config_.mqtt.port);
     snprintf(will, sizeof(will), "%s/status", config_.mqtt.baseTopic);
     mqtt_.begin(MqttService::Broker{uri, config_.device.hostname, config_.mqtt.user, config_.mqtt.password, will,
-                                    config_.mqtt.keepaliveS, nullptr});
+                                    config_.mqtt.keepaliveS});
   }
   sync_.addLink(mqtt_, config_.mqtt.baseTopic);
   ha_.begin(config_, store_, mqtt_, shutters_, wifi_, rx_, [this](JsonVariantConst p) {

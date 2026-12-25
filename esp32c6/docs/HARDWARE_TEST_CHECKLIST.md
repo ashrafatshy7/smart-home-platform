@@ -110,7 +110,7 @@ Upgrade (USB, once):
 - [ ] 3.0 → 3.1: device ID, names, travel times, remotes, positions and the paired phone are unchanged; `<hostname>.local` and the Arduino IDE network port are still found.
 
 Cloud (firmware 3.2, development server, `npm run try -- <device ID>`):
-- [ ] `cloud` in the serial monitor shows `https://<computer>:3443`; `cloud <token>` answers `Added to the account` and then `Connected`.
+- [ ] `cloud` in the serial monitor shows the server's address; `cloud <token>` answers `Added to the account` and then `Connected`.
 - [ ] `open 1`, `stop 1`, `position 2 40` typed in `npm run try` move the shutters; a wall button and the remote show up there within a second.
 - [ ] While the connection is being made (restart the server a few times), a wall button STOP still acts at once and a running shutter still stops at its position.
 - [ ] Server stopped for a few minutes: the device keeps working at home, reconnects by itself, and executes nothing old.

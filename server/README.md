@@ -13,39 +13,22 @@ The app never talks to the broker. Every request is checked here against the own
 
 There is no Home Assistant in this server, in either environment.
 
-## Development on this computer
+## Setup
 
-Needs Node.js 22 or newer and Docker Desktop.
+Needs Node.js 22 or newer, a PostgreSQL database and an MQTT broker, one of each for development and for production.
 
-```bash
-cd server
-npm install
-npm run setup      # random passwords in .env.development, certificate for the broker
-npm run services   # starts PostgreSQL and Mosquitto
-npm run dev        # the server, on ports 3000 (http) and 3443 (https); restarts when a file changes
-npm test           # needs the services; uses a database of its own
-```
+1. Write the addresses and logins into `.env.development` and `.env.production` (`.env.example` explains the seven values). These files are not in git. On a hosting service, put the same names on its settings page instead.
+2. `npm install`
+3. `npm run dev` runs the server on this computer with the development values. On the real server: `npm run build`, then `npm start`.
+4. Write the address of each Express server into `esp32c6/shutter_controller/src/cloud/CloudServer.h`.
 
-Run `npm run setup` again when the computer got a new address in the home network, then `npm run services:stop` and `npm run services`.
+The code is the same in both environments and the data is completely separate. A token of one is not accepted by the other. Connections are always encrypted: the server does not start with an MQTT address that is not `mqtts://` or, in production, a public address that is not `https://`, and it never uses a remote database without a trusted certificate. Production also accepts only controllers from the factory list.
 
-`npm run setup` also writes `src/cloud/DevServer.h` for the development firmware: the address and the certificate authority of this computer. The controllers only connect encrypted, to ports 3443 and 8883.
+**The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator.
 
 To try a real controller without the app: `npm run try -- C6-XXXXXXXX`.
 
-What is not encrypted here: the way from a phone to `http://<this computer>:3000` and from the server to the database on the same computer. Do not use a real password there. With `PUBLIC_URL=https://…` (a development server with an address of its own) plain HTTP is refused.
-
-## Development and production
-
-The code is the same, only the settings differ. Both sets are completely separate: other addresses, other passwords, another database. A token of one environment is not accepted by the other.
-
-| Setting | Development | Production |
-|---|---|---|
-| `PUBLIC_URL` | `http://<this computer>:3000` or `https://api-dev.…` | `https://api.…` |
-| `MQTT_PUBLIC_URL` | `mqtts://<this computer>:8883` or `mqtts://mqtt-dev.…:8883` | `mqtts://mqtt.…:8883` |
-| `DATABASE_URL` | local container, or a remote database over TLS | remote database over TLS |
-| `ALLOW_UNREGISTERED_DEVICES` | `true` | `false` |
-
-`.env.production.example` lists everything production needs. The real values belong only on the production server. It does not start when a value is missing, weak or still the example, when MQTT is not `mqtts://`, or when the public address is not `https://`. A database without a trusted certificate is never used.
+`npm test` needs a separate PostgreSQL and Mosquitto, named in `.env.test`. Never your real servers.
 
 Run one instance of the server per environment (rate limits and live connections are kept in memory).
 

@@ -38,6 +38,10 @@ struct CloudLink::Job {
 
 void CloudLink::begin(const Context& ctx) {
   ctx_ = ctx;
+  if (!kHasServer) {
+    SC_LOGW(kTag, "Off: no server address in src/cloud/CloudServer.h");
+    return;
+  }
   SC_LOGI(kTag, "Server %s (%s build)", kApiUrl, kBuildName);
   if (load()) connect();
   else SC_LOGI(kTag, "Not in an account yet: add the device in the app");
@@ -53,13 +57,13 @@ bool CloudLink::connect() {
   b.password = account_.password;
   b.willTopic = will;
   b.keepaliveS = kKeepaliveS;
-  b.serverCa = kServerCa;
   return mqtt_.begin(b);
 }
 
 // ------------------------------------------------------------ joining an account
 
 bool CloudLink::bind(const char* token, const char*& error) {
+  if (!kHasServer) return error = "no_server", false;
   if (!cloud::isToken(token)) return error = "bad_token", false;
   if (job_) return error = "busy", false;
   if (!WiFi.isConnected()) return error = "no_network", false;
@@ -93,8 +97,7 @@ void CloudLink::task(void* arg) {
     c.timeout_ms = kHttpTimeoutMs;
     c.buffer_size = 2048;  // the longest header line of the answer must fit
     c.disable_auto_redirect = true;  // the request holds the device's secret: only to this address
-    if (kServerCa) c.cert_pem = kServerCa;
-    else c.crt_bundle_attach = esp_crt_bundle_attach;
+    c.crt_bundle_attach = esp_crt_bundle_attach;  // the public authorities
     esp_http_client_handle_t http = esp_http_client_init(&c);
     esp_err_t err = http ? ESP_OK : ESP_ERR_NO_MEM;
     if (http) {

@@ -10,7 +10,7 @@ if (process.env.APP_ENV !== 'development' || !/^C6-[0-9A-F]{8}$/.test(id)) {
   console.error('Usage: npm run try -- C6-XXXXXXXX');
   process.exit(1);
 }
-const base = `http://localhost:${process.env.PORT ?? 3000}`;
+const base = process.env.PUBLIC_URL!.replace(/\/+$/, '');
 let token = '';
 async function call(method: string, path: string, body?: unknown) {
   const r = await fetch(base + path, {

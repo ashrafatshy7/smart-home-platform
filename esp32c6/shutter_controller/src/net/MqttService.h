@@ -35,9 +35,6 @@ class MqttService {
     const char* password;
     const char* willTopic;  // receives "offline" (retained) when the connection drops
     uint16_t keepaliveS;
-    // mqtts only: the authority that signed the broker's certificate (must stay
-    // valid), or nullptr for the public ones.
-    const char* serverCa;
   };
   bool begin(const Broker& broker);
   void start();  // call when the network is up; safe to call again

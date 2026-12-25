@@ -199,7 +199,7 @@ void SerialConsole::cloud(const char* token) {
 #else
   (void)token;
 #endif
-  io_->printf("Server:      %s (%s build)\nAccount:     %s%s%s\nConnection:  %s\n", kApiUrl, kBuildName,
+  io_->printf("Server:      %s (%s build)\nAccount:     %s%s%s\nConnection:  %s\n", kHasServer ? kApiUrl : "not set", kBuildName,
               ctx_.cloud->stateName(), ctx_.cloud->lastError()[0] ? ": " : "", ctx_.cloud->lastError(),
               ctx_.cloud->mqtt().stateName());
   uint8_t key[32];

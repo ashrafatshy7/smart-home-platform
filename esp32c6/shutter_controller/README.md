@@ -27,14 +27,11 @@ One switch, `SC_PRODUCTION` in `src/core/Build.h`:
 
 | | Development (`0`, the default) | Production (`1`, for devices you sell) |
 |---|---|---|
-| Server | your own computer, from `src/cloud/DevServer.h` | `kApiUrl` in `src/cloud/CloudServer.h`; does not compile with the example address |
-| Trusts | this computer's own certificate authority | the public certificate authorities |
+| Server | the development address in `src/cloud/CloudServer.h`; empty = cloud off | the production address in the same file; does not compile without it |
 | Home Assistant | available | not in the firmware |
 | Firmware upload over Wi-Fi (ArduinoOTA) | available | not in the firmware |
 
-`DevServer.h` is written by `npm run setup` in the `server` folder. Without it the development build stops with a message that says so. Run it again, and flash again, when the computer's address changes.
-
-Both builds only use encrypted connections to the server (https, mqtts) and check its certificate.
+Only the address of the Express server is written there; the server tells the device where the MQTT broker is. Both builds only use encrypted connections (https, mqtts) and check the certificates against the public authorities.
 
 ## Build and upload
 

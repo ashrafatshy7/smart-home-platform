@@ -197,7 +197,7 @@ with `error` (and sometimes `detail`) when `ok` is false.
 | `clients` | | `clients:[{clientId,name,self}]` |
 | `client_remove` | `clientId` | the app's key is deleted on the device |
 | `provision` | `mode` `softap`/`smartconfig` | starts that mode after 1 s (Wi-Fi reset; nothing else changes) |
-| `cloud_bind` | `token` | joins the account the token was made for (section 9); answers at once, the result comes with `state.cloud`. Errors `bad_token`, `busy`, `no_network`, `no_memory`, `storage` |
+| `cloud_bind` | `token` | joins the account the token was made for (section 9); answers at once, the result comes with `state.cloud`. Errors `no_server`, `bad_token`, `busy`, `no_network`, `no_memory`, `storage` |
 | `restart` | | |
 
 Settings allow-list (`get_settings` / `set_settings`): `device.name`,

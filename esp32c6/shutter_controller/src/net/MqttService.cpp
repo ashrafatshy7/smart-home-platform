@@ -27,14 +27,11 @@ bool MqttService::begin(const Broker& broker) {
   acks_ = xQueueCreate(kAckDepth, sizeof(int));
   if (!inbox_ || !acks_) return false;
 
-  // esp_mqtt_client_init copies every string except the certificate.
+  // esp_mqtt_client_init copies every string.
   esp_mqtt_client_config_t c = {};
   c.broker.address.uri = broker.uri;
-  if (!strncmp(broker.uri, "mqtts://", 8)) {
-    // Without one of these the client would refuse to connect at all.
-    if (broker.serverCa) c.broker.verification.certificate = broker.serverCa;
-    else c.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
-  }
+  // The broker's certificate must come from one of the public authorities.
+  if (!strncmp(broker.uri, "mqtts://", 8)) c.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
   c.credentials.client_id = broker.clientId;
   if (broker.user[0]) c.credentials.username = broker.user;
   if (broker.password[0]) c.credentials.authentication.password = broker.password;

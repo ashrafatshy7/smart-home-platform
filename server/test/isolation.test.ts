@@ -149,7 +149,7 @@ describe('directly at the MQTT broker', () => {
 
   it("cannot manage accounts, neither with a device's access nor with the server's everyday one", async () => {
     const make = (username: string) => JSON.stringify({ commands: [{ command: 'createClient', username, password: 'x'.repeat(20) }] });
-    const api = await mqtt.connectAsync(t.c.MQTT_URL, { username: t.c.MQTT_API_USER, password: t.c.MQTT_API_PASSWORD, ca: t.c.mqttCa, reconnectPeriod: 0 });
+    const api = await mqtt.connectAsync(t.c.MQTT_URL, { username: t.c.mqttApi.user, password: t.c.mqttApi.password, ca: t.c.mqttCa, reconnectPeriod: 0 });
     for (const [i, client] of [own.client!, api].entries()) {
       const username = `evil-${i}-${randomUUID()}`;
       await client.publishAsync('$CONTROL/dynamic-security/v1', make(username), { qos: 1 }).catch(() => undefined);

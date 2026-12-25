@@ -38,7 +38,7 @@ export function bindRoutes(db: Db, broker: BrokerAdmin, c: Config): Router {
     const keyHash = sha256(b.deviceKey);
     const password = randomToken();
     await transaction(db, async (tx) => {
-      if (c.ALLOW_UNREGISTERED_DEVICES)
+      if (c.allowUnregisteredDevices)
         await tx.query('INSERT INTO devices (id, key_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING', [b.deviceId, keyHash]);
       const { rows } = await tx.query<{ key_hash: Buffer; owner_id: string | null }>(
         'SELECT key_hash, owner_id FROM devices WHERE id = $1 FOR UPDATE',
@@ -57,7 +57,7 @@ export function bindRoutes(db: Db, broker: BrokerAdmin, c: Config): Router {
       await broker.putDevice(b.deviceId, password); // fails: nothing is changed
     });
     res.status(201).json({
-      mqtt: { url: c.MQTT_PUBLIC_URL, clientId: b.deviceId, username: b.deviceId, password, baseTopic: baseTopic(b.deviceId) },
+      mqtt: { url: c.MQTT_URL, clientId: b.deviceId, username: b.deviceId, password, baseTopic: baseTopic(b.deviceId) },
     });
   });
   return r;

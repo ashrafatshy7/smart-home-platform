@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import https from 'node:https';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -114,14 +113,5 @@ describe('one account, two phones, one controller', () => {
     const p = await t.phone('unknown@example.org');
     for (const id of [randomUUID(), 'x']) expect((await p.call('PATCH', `/v1/rooms/${id}`, { name: 'x' })).status).toBe(404);
     expect((await p.call('GET', '/v1/devices/C6-00000000')).status).toBe(404);
-  });
-
-  it('answers a controller over https, with the certificate it knows', async () => {
-    const get = (ca?: string) =>
-      new Promise<number>((resolve, reject) =>
-        https.get({ host: 'localhost', port: t.tlsPort, path: '/health', ca }, (r) => resolve(r.resume().statusCode!)).on('error', reject),
-      );
-    expect(await get(t.c.mqttCa)).toBe(200);
-    await expect(get()).rejects.toThrow(/certificate/);
   });
 });

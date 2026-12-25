@@ -27,8 +27,8 @@ export class Bus extends EventEmitter<{ update: [Update] }> {
 
   async start() {
     this.client = await mqtt.connectAsync(this.c.MQTT_URL, {
-      username: this.c.MQTT_API_USER,
-      password: this.c.MQTT_API_PASSWORD,
+      username: this.c.mqttApi.user,
+      password: this.c.mqttApi.password,
       clientId: `api-${randomUUID()}`,
       ca: this.c.mqttCa,
       rejectUnauthorized: true,

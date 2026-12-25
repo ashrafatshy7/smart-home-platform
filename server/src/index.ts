@@ -1,4 +1,4 @@
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, loadConfig } from './config/config.js';
 import { startServer } from './server.js';
 
 const names: Record<string, string> = { ECONNREFUSED: 'refused the connection', ENOTFOUND: 'was not found', EAI_AGAIN: 'was not found', ETIMEDOUT: 'did not answer' };

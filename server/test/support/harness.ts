@@ -7,9 +7,11 @@ import mqtt, { type IClientOptions, type MqttClient } from 'mqtt';
 import pg from 'pg';
 import { WebSocket } from 'ws';
 
-import { type Config, loadConfig } from '../src/config.js';
-import { sha256 } from '../src/crypto.js';
-import { startServer } from '../src/server.js';
+import { type Config, loadConfig } from '../../src/config/config.js';
+import { BrokerAdmin } from '../../src/mqtt/brokerAdmin.js';
+import { Bus } from '../../src/mqtt/bus.js';
+import { startServer } from '../../src/server.js';
+import { sha256 } from '../../src/shared/crypto.js';
 
 process.loadEnvFile('.env.test');
 export const baseConfig = () => loadConfig(process.env);
@@ -77,12 +79,10 @@ export async function startTest(overrides: Partial<Config> = {}) {
       for (const d of devices) await d.client?.endAsync(true);
       // Leave nothing of the test on the development broker.
       const { rows } = await db.query('SELECT id FROM devices');
-      const { BrokerAdmin } = await import('../src/brokerAdmin.js');
-      const { Bus } = await import('../src/bus.js');
       const broker = new BrokerAdmin(c);
-      const bus = new Bus(db, c);
+      const bus = new Bus(c);
       await broker.start();
-      await bus.start();
+      await bus.start(async () => undefined);
       for (const { id } of rows) {
         await broker.removeDevice(id);
         await bus.forget(id);

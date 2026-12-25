@@ -24,13 +24,53 @@ Needs Node.js 22 or newer, a PostgreSQL database and an MQTT broker, one of each
 
 The code is the same in both environments and the data is completely separate. A token of one is not accepted by the other. Connections are always encrypted: the server does not start with an MQTT address that is not `mqtts://`, production refuses requests that did not come over https, and the server never uses a remote database without a trusted certificate. Production also accepts only controllers from the factory list.
 
-**The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator.
+**The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/mqtt/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator.
 
 To try a real controller without the app: `npm run try -- C6-XXXXXXXX https://<address of the server>`.
 
 `npm test` needs a separate PostgreSQL and Mosquitto, named in `.env.test`. Never your real servers.
 
 Run one instance of the server per environment (rate limits and live connections are kept in memory).
+
+## How the code is organised
+
+```
+src/
+  index.ts            starts the program with the settings, stops it cleanly
+  server.ts           creates every part and connects them
+  app.ts              the Express application: what happens to a request, in order
+  routes/             every address: method, path, rate limit → controller
+    index.ts            the whole list; what is above and below the sign-in check
+    auth, users, devices, rooms, binding .routes.ts
+  modules/            one folder for each subject
+    auth/               sign-in, tokens, sessions
+    users/              the user's own account
+    devices/            controllers: owner, name, state, commands
+    rooms/
+    binding/            how a controller joins an account
+    live/               live updates to the phones (WebSocket)
+  middleware/         sign-in check, rate limits, https only, errors
+  mqtt/               the broker: accounts, topics, commands, reports
+  database/           connection, transactions, migrations
+  config/             settings from .env
+  shared/             passwords and hashes, error codes, common fields
+migrations/           the database tables, one SQL file for each change
+test/                 tests, with support/ for what they share
+```
+
+A request goes through the same steps everywhere, and each file does one of them:
+
+| File | Does | Never |
+|---|---|---|
+| `routes/x.routes.ts` | address → controller | anything else |
+| `x.controller.ts` | reads and checks the request, sends the answer | decisions, SQL |
+| `x.schema.ts` | what a valid request looks like | |
+| `x.service.ts` | the decisions: who may do what, and in which order | Express, SQL |
+| `x.repository.ts` | SQL | decisions |
+
+`test/structure.test.ts` fails when a file breaks these rules.
+
+To add something: a new folder in `modules/`, a `routes/x.routes.ts`, one line in `routes/index.ts` and, when it stores something, a new file in `migrations/`.
 
 ## Interface
 

@@ -1,0 +1,41 @@
+import pg from 'pg';
+
+import { type Config, isLocalHost } from '../config/config.js';
+
+export type Database = pg.Pool;
+// What a repository needs: the database itself, or a transaction in it.
+export interface Queryable {
+  query<R extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: unknown[]): Promise<pg.QueryResult<R>>;
+}
+
+export function openDatabase(c: Config): Database {
+  // Only a development database on this same computer may be reached without
+  // encryption. Everywhere else the server's certificate is checked, and the
+  // address cannot switch that off (?sslmode=… would win over the option below).
+  const plain = c.APP_ENV === 'development' && isLocalHost(c.DATABASE_URL);
+  const url = new URL(c.DATABASE_URL);
+  for (const k of [...url.searchParams.keys()]) if (/ssl|libpq/i.test(k)) url.searchParams.delete(k);
+  const db = new pg.Pool({
+    connectionString: url.href,
+    ssl: plain ? false : { rejectUnauthorized: true, ca: c.databaseCa },
+    max: 10,
+  });
+  db.on('error', (e) => console.error('database:', e.message));
+  return db;
+}
+
+// Everything in `fn` happens, or nothing.
+export async function transaction<T>(db: Database, fn: (tx: Queryable) => Promise<T>): Promise<T> {
+  const tx = await db.connect();
+  try {
+    await tx.query('BEGIN');
+    const v = await fn(tx);
+    await tx.query('COMMIT');
+    return v;
+  } catch (e) {
+    await tx.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    tx.release();
+  }
+}

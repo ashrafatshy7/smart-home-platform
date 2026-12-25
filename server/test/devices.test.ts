@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { password, startTest, type Test, waitFor } from './harness.js';
+import { password, startTest, type Test, waitFor } from './support/harness.js';
 
 let t: Test;
 beforeAll(async () => void (t = await startTest()));

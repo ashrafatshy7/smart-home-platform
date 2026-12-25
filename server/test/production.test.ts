@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type Config, loadConfig } from '../src/config.js';
-import { openDb } from '../src/db.js';
-import { cameEncrypted } from '../src/server.js';
-import { baseConfig, startTest, type Test } from './harness.js';
+import { type Config, loadConfig } from '../src/config/config.js';
+import { openDatabase } from '../src/database/database.js';
+import { cameEncrypted } from '../src/middleware/requireHttps.js';
+import { baseConfig, startTest, type Test } from './support/harness.js';
 
 const good = {
   APP_ENV: 'production',
@@ -42,14 +42,14 @@ describe('production settings', () => {
   it.each(['', '?sslmode=disable', '?sslmode=no-verify', '?ssl=false', '?uselibpqcompat=true&sslmode=require'])(
     'does not talk to a database without a trusted certificate (%s)',
     async (query) => {
-      const db = openDb({ ...baseConfig(), APP_ENV: 'production', DATABASE_URL: baseConfig().DATABASE_URL + query });
+      const db = openDatabase({ ...baseConfig(), APP_ENV: 'production', DATABASE_URL: baseConfig().DATABASE_URL + query });
       await expect(db.query('SELECT 1')).rejects.toThrow(/SSL|certificate/i);
       await db.end();
     },
   );
 
   it('encrypts a development database too, unless it is on this computer', async () => {
-    const db = openDb({ ...baseConfig(), DATABASE_URL: 'postgres://u:p@db.shutters.test/x?sslmode=disable' });
+    const db = openDatabase({ ...baseConfig(), DATABASE_URL: 'postgres://u:p@db.shutters.test/x?sslmode=disable' });
     expect(db.options.ssl).toMatchObject({ rejectUnauthorized: true });
     await db.end();
   });
@@ -65,10 +65,10 @@ describe('a server that knows its factory devices', () => {
     const url = `http://localhost:${t.port}/v1/auth/login`;
     const r = await fetch(url, { method: 'POST', headers: { 'x-forwarded-proto': 'http' } });
     expect([r.status, await r.json()]).toEqual([403, { error: 'https_required' }]);
-    expect(cameEncrypted('production', undefined)).toBe(false); // reached around the proxy
-    expect(cameEncrypted('production', 'http')).toBe(false);
-    expect(cameEncrypted('production', 'https')).toBe(true);
-    expect(cameEncrypted('development', undefined)).toBe(true); // on your own computer
+    expect(cameEncrypted('production', {})).toBe(false); // reached around the proxy
+    expect(cameEncrypted('production', { 'x-forwarded-proto': 'http' })).toBe(false);
+    expect(cameEncrypted('production', { 'x-forwarded-proto': 'https' })).toBe(true);
+    expect(cameEncrypted('development', {})).toBe(true); // on your own computer
   });
 
   it('accepts only devices from the factory list, with their own secret', async () => {

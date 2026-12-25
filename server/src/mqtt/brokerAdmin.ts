@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import mqtt, { type MqttClient } from 'mqtt';
 
-import type { Config } from './config.js';
+import type { Config } from '../config/config.js';
 import { baseTopic } from './topics.js';
 
 const CONTROL = '$CONTROL/dynamic-security/v1';

@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import mqtt, { type IClientOptions } from 'mqtt';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type Device, type Phone, startTest, type Test, waitFor } from './harness.js';
+import { type Device, type Phone, startTest, type Test, waitFor } from './support/harness.js';
 
 let t: Test;
 let victim: Phone;

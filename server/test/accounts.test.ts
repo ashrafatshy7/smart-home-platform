@@ -1,7 +1,7 @@
 import { SignJWT } from 'jose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { password, startTest, type Test } from './harness.js';
+import { password, startTest, type Test } from './support/harness.js';
 
 let t: Test;
 beforeAll(async () => void (t = await startTest()));

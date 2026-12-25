@@ -4,8 +4,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import { type WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
 
-import type { Identity } from './auth.js';
-import type { Update } from './bus.js';
+import type { Identity } from '../auth/auth.service.js';
 
 const AUTH_TIMEOUT_MS = 5000;
 const PING_MS = 30_000;
@@ -13,7 +12,9 @@ const hello = z.object({ type: z.literal('auth'), token: z.string().max(2000) })
 
 type Phone = { ws: WebSocket; userId: string; sessionId: string };
 
-export class Live {
+export type Update = { deviceId: string; online: boolean; state: unknown };
+
+export class LiveGateway {
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   private readonly phones = new Map<string, Set<Phone>>(); // by user
   private readonly silent = new WeakSet<WebSocket>(); // has not answered the last ping
@@ -70,8 +71,8 @@ export class Live {
     });
   }
 
-  // To every phone of the device's owner.
-  send({ userId, ...u }: Update) {
+  // To every phone of this user.
+  send(userId: string, u: Update) {
     const text = JSON.stringify({ type: 'state', ...u });
     for (const { ws } of this.phones.get(userId) ?? []) if (ws.readyState === ws.OPEN) ws.send(text);
   }

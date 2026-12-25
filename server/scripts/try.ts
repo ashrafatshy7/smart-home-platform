@@ -1,5 +1,7 @@
 // Development: tries a real controller with this server, without the app.
 //   npm run try -- C6-XXXXXXXX https://api-dev.example.com
+//   npm run try -- C6-XXXXXXXX remove      takes it out of this trial account, so that
+//                                          the app can add it to a real one
 // The ID is in the serial command "status". Without an address: the server on this computer.
 // Prints the line to type in the controller's serial monitor, then shows its state
 // live and sends what you type: open 1 | close 2 | stop all | position 1 40
@@ -8,10 +10,11 @@ import { WebSocket } from 'ws';
 
 const id = (process.argv[2] ?? '').toUpperCase();
 if (process.env.APP_ENV !== 'development' || !/^C6-[0-9A-F]{8}$/.test(id)) {
-  console.error('Usage: npm run try -- C6-XXXXXXXX [https://address of the server]');
+  console.error('Usage: npm run try -- C6-XXXXXXXX [https://address of the server] [remove]');
   process.exit(1);
 }
-const base = (process.argv[3] ?? `http://localhost:${process.env.PORT || 3000}`).replace(/\/+$/, '');
+const args = process.argv.slice(3);
+const base = (args.find((a) => a !== 'remove') ?? `http://localhost:${process.env.PORT || 3000}`).replace(/\/+$/, '');
 let token = '';
 async function call(method: string, path: string, body?: unknown) {
   const r = await fetch(base + path, {
@@ -32,6 +35,12 @@ token = r.body.accessToken;
 
 const show = (d: { online: boolean; state: { channels: { ch: number; state: string; position: number }[] } | null }) =>
   console.log(`${d.online ? 'online ' : 'offline'} ${(d.state?.channels ?? []).map((c) => `| shutter ${c.ch}: ${c.state} ${c.position} % `).join('')}`);
+
+if (args.includes('remove')) {
+  const { status } = await call('DELETE', `/v1/devices/${id}`);
+  console.log(status === 204 ? 'Removed. The app can add it now.' : status === 404 ? 'It is not in the trial account.' : `Not removed (${status}).`);
+  process.exit(0);
+}
 
 const device = await call('GET', `/v1/devices/${id}`);
 if (device.status === 200) show(device.body);

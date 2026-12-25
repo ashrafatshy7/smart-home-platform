@@ -104,6 +104,7 @@ class WifiService : public ProvisioningPort {
   void handle(const Event& e, uint32_t nowMs);
   void startServices();
   void waitForStop();
+  bool listenForApp();  // EZ mode: leaves the network and starts SmartConfig
   void releaseProvEndpoints();
   ProvisioningFsm::Settings fsmSettings() const;
   static LinkFailure classify(uint8_t reason);

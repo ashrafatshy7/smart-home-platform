@@ -38,7 +38,7 @@ For development, `home-assistant/smarthome_mqtt` is such a broker as a local Hom
 
 `home-assistant/nginx_proxy_default_smarthome.conf` makes the development server on the Mac reachable as `https://<domain>/smarthome`, through Home Assistant's NGINX app (its option *Customize: active*). The Mac's address is written in that file.
 
-To try a real controller without the app: `npm run try -- C6-XXXXXXXX https://<address of the server>`.
+To try a real controller without the app: `npm run try -- C6-XXXXXXXX https://<address of the server>`. This puts it in a trial account; `npm run try -- C6-XXXXXXXX remove` takes it out again, so that the app can add it.
 
 `npm test` needs a separate PostgreSQL and Mosquitto, named in `.env.test`. Never your real servers.
 

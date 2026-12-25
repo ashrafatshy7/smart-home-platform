@@ -30,11 +30,18 @@ constexpr uint32_t kProvConnAttempts = 3;
 
 network_prov_security2_params_t gSec2{};
 
-// ESPTouch V2 reserved data (the app's session). The SmartConfig library of core
-// 4.0.0 (ESP-IDF 6.1.1) wipes it right after posting SC_EVENT_GOT_SSID_PSWD, in
-// the Wi-Fi task, which runs before any event handler: in a handler
-// esp_smartconfig_get_rvd_data() succeeds but returns only zeros. So it is copied
-// at the moment of the post, in the Wi-Fi driver's own event function.
+// Two things have to be caught where the Wi-Fi driver hands out its events, before
+// any event handler sees them (core 4.0.0, ESP-IDF 6.1.1):
+//
+// 1. ESPTouch V2 reserved data (the app's session). The SmartConfig library wipes it
+//    right after posting SC_EVENT_GOT_SSID_PSWD: in a handler
+//    esp_smartconfig_get_rvd_data() succeeds but returns only zeros. So it is
+//    copied at the moment of the post.
+// 2. Leaving a network on purpose. SmartConfig disconnects once more after us, and
+//    the driver reports that as STA_LEAVING (36). The Arduino core only knows
+//    ASSOC_LEAVE (8): it took the first 36 after a start for a lost connection and
+//    joined the old network again, also with auto-reconnect off, and EZ mode could
+//    not listen ("sta is connecting, cannot stop scan process").
 uint8_t gRvd[64] = {};
 bool gRvdRead = false;
 decltype(wifi_osi_funcs_t::_event_post) gEventPost = nullptr;
@@ -42,6 +49,10 @@ decltype(wifi_osi_funcs_t::_event_post) gEventPost = nullptr;
 int32_t eventPostHook(const char* base, int32_t id, void* data, size_t size, uint32_t ticks) {
   if (base == SC_EVENT && id == SC_EVENT_GOT_SSID_PSWD)
     gRvdRead = esp_smartconfig_get_rvd_data(gRvd, sizeof(gRvd)) == ESP_OK;
+  if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && data) {
+    uint8_t& reason = static_cast<wifi_event_sta_disconnected_t*>(data)->reason;
+    if (reason == WIFI_REASON_STA_LEAVING) reason = WIFI_REASON_ASSOC_LEAVE;
+  }
   return gEventPost(base, id, data, size, ticks);
 }
 
@@ -58,6 +69,7 @@ void WifiService::startRadio(const char* hostname) {
   WiFi.persistent(false);  // credentials live in our configuration, not in the Wi-Fi driver's flash
   WiFi.setHostname(hostname);
   WiFi.mode(WIFI_STA);
+  hookEventPost();
   WiFi.setAutoReconnect(false);  // ProvisioningFsm schedules the retries (backoff)
 }
 
@@ -231,6 +243,12 @@ void WifiService::handle(const Event& e, uint32_t nowMs) {
         manualTry_ = false;
         SC_LOGI(kTag, "AP mode: joined \"%s\"", pendingSsid_);
         fsm_.onSoftApSuccess(nowMs);
+      }
+      // A station that joins a network ends the listening without a word.
+      if (smartConfigActive_ && fsm_.phase() == ProvisioningFsm::Phase::Listening && connected()) {
+        SC_LOGW(kTag, "EZ mode: the old network came back; leaving it and listening again");
+        esp_smartconfig_stop();
+        if (!listenForApp()) SC_LOGE(kTag, "EZ mode (SmartConfig) could not start again");
       }
       fsm_.onStaConnected(nowMs);
       break;
@@ -412,15 +430,8 @@ void WifiService::disconnectStation() {
 bool WifiService::startSmartConfig() {
   waitForStop();
   if (!WiFi.mode(WIFI_STA)) return false;
-  esp_wifi_disconnect();
   provSession_[0] = '\0';
-  hookEventPost();
-  smartconfig_start_config_t conf = SMARTCONFIG_START_CONFIG_DEFAULT();
-  // No setup code in EZ mode (user decision 2026-12-14, like consumer devices):
-  // ESPTouch V2 without AES. Anyone in radio range during these seconds could
-  // decode the network; AP mode (setup code) stays the protected way.
-  conf.esp_touch_v2_enable_crypt = false;
-  if (esp_smartconfig_set_type(SC_TYPE_ESPTOUCH_V2) != ESP_OK || esp_smartconfig_start(&conf) != ESP_OK) {
+  if (!listenForApp()) {
     SC_LOGE(kTag, "EZ mode (SmartConfig) could not start");
     esp_smartconfig_stop();
     return false;
@@ -428,6 +439,16 @@ bool WifiService::startSmartConfig() {
   smartConfigActive_ = true;
   SC_LOGW(kTag, "EZ mode on for %u s: send the Wi-Fi network from the app", cfg_->prov.smartConfigTimeoutS);
   return true;
+}
+
+bool WifiService::listenForApp() {
+  esp_wifi_disconnect();
+  smartconfig_start_config_t conf = SMARTCONFIG_START_CONFIG_DEFAULT();
+  // No setup code in EZ mode (user decision 2026-12-14, like consumer devices):
+  // ESPTouch V2 without AES. Anyone in radio range during these seconds could
+  // decode the network; AP mode (setup code) stays the protected way.
+  conf.esp_touch_v2_enable_crypt = false;
+  return esp_smartconfig_set_type(SC_TYPE_ESPTOUCH_V2) == ESP_OK && esp_smartconfig_start(&conf) == ESP_OK;
 }
 
 void WifiService::stopSmartConfig() {

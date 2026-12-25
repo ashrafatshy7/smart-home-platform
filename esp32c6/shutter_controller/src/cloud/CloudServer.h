@@ -11,7 +11,7 @@ namespace sc {
 constexpr const char* kApiUrl = "";
 #else
 // Empty: the cloud is off, everything else works.
-constexpr const char* kApiUrl = "";
+constexpr const char* kApiUrl = "https://ashrafatshy.duckdns.org/smarthome";
 #endif
 
 constexpr bool isHttps(const char* s) {

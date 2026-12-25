@@ -1,11 +1,15 @@
 #!/bin/sh
 set -e
-option() { jq -r --arg k "$1" '.[$k] // empty' /data/options.json; }
+option() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /data/options.json | head -n 1; }
 PASSWORD="$(option password)"
 CERT="/ssl/$(option certfile)"
 KEY="/ssl/$(option keyfile)"
-DB=/data/dynsec.json
+DB=/data/dynsec.json        # the broker's accounts
+USED=/data/admin_password   # the administrator's password in $DB
 
+case "$PASSWORD" in
+  *[!A-Za-z0-9._-]*) echo "The password may only have letters, digits and . _ -"; exit 1 ;;
+esac
 if [ "${#PASSWORD}" -lt 16 ]; then
   echo "Write a password of at least 16 characters on the Configuration page, then start again."
   exit 1
@@ -25,20 +29,43 @@ copy_certificate() {
 }
 copy_certificate
 
-# The administrator always has the password from the Configuration page. The
-# accounts of the controllers stay as they are.
-rm -f /tmp/new.json
-mosquitto_ctrl dynsec init /tmp/new.json admin "$PASSWORD" > /dev/null
-if [ -f "$DB" ]; then
-  jq --slurpfile new /tmp/new.json '.clients |= map(if .username == "admin" then $new[0].clients[0] else . end)' "$DB" > /tmp/merged.json
-  cat /tmp/merged.json > "$DB"
+remember_password() { (umask 077; printf '%s' "$PASSWORD" > "$USED"); }
+own_data() {
+  chown mosquitto:mosquitto /data "$DB"
+  chmod 600 "$DB"
+  [ ! -f /data/mosquitto.db ] || chown mosquitto:mosquitto /data/mosquitto.db
+}
+
+# The password on the Configuration page was changed: change it in the broker too,
+# through a connection that only exists inside this container.
+change_password() {
+  printf 'listener 1884 127.0.0.1\nallow_anonymous false\nplugin /usr/lib/mosquitto_dynamic_security.so\nplugin_opt_config_file %s\n' "$DB" > /tmp/local.conf
+  mosquitto -c /tmp/local.conf > /dev/null 2>&1 &
+  LOCAL=$!
+  OLD="$(cat "$USED")"
+  n=0
+  until mosquitto_ctrl -h 127.0.0.1 -p 1884 -u admin -P "$PASSWORD" dynsec getClient admin > /dev/null 2>&1; do
+    n=$((n + 1))
+    [ "$n" -le 10 ] || { echo "The password could not be changed. Write the previous one again."; exit 1; }
+    sleep 1
+    mosquitto_ctrl -h 127.0.0.1 -p 1884 -u admin -P "$OLD" dynsec setClientPassword admin "$PASSWORD" > /dev/null 2>&1 || true
+  done
+  kill "$LOCAL"
+  wait "$LOCAL" || true
+  echo "Password changed"
+}
+
+if [ ! -f "$DB" ]; then
+  remember_password
+  mosquitto_ctrl dynsec init "$DB" admin "$PASSWORD" > /dev/null
+  own_data
 else
-  cat /tmp/new.json > "$DB"
+  own_data
+  if [ "$PASSWORD" != "$(cat "$USED")" ]; then
+    change_password
+    remember_password
+  fi
 fi
-rm -f /tmp/new.json /tmp/merged.json
-chmod 600 "$DB"
-chown mosquitto:mosquitto /data "$DB"
-[ ! -f /data/mosquitto.db ] || chown mosquitto:mosquitto /data/mosquitto.db
 
 # Let's Encrypt renews the certificate every few weeks: use the new one without
 # ending the connections.

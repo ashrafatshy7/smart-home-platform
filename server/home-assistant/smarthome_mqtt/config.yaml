@@ -1,5 +1,5 @@
 name: Smart Home MQTT (development)
-version: 1.0.0
+version: 1.0.1
 slug: smarthome_mqtt
 description: The MQTT broker of the Smart Home development server. Separate from Home Assistant's own Mosquitto.
 arch:

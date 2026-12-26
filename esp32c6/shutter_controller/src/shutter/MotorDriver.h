@@ -16,10 +16,12 @@ class MotorDriver {
   virtual void loop(uint32_t nowMs) { (void)nowMs; }
 
   // millis() at which the most recent command took effect at the motor, or 0
-  // while it is still pending (relay dead time). Used to keep the position
+  // while it is still pending (relay dead time). A driver that switched the motor
+  // off by itself (safety limit) reports that moment. Used to keep the position
   // estimate in step with the real motor.
   virtual uint32_t effectiveAtMs() const = 0;
-  // Direction the motor is currently powered in (as far as the driver knows).
+  // Direction the motor is currently powered in (as far as the driver knows): None
+  // during the dead time, and after the driver dropped or cut a movement.
   virtual Direction activeDirection() const = 0;
 };
 

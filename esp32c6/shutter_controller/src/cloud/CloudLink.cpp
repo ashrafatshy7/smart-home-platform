@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../core/Log.h"
+#include "../core/PriorityGuard.h"
 #include "../core/Tasks.h"
 #include "../core/System.h"
 #include "../core/Version.h"
@@ -89,6 +90,7 @@ bool CloudLink::bind(const char* token, const char*& error) {
 // In a task of its own: https takes seconds and must not stop the shutters.
 void CloudLink::task(void* arg) {
   Job& job = *static_cast<Job*>(arg);
+  PriorityGuard::watchThisTask();
   {
     const String url = String(kApiUrl) + "/v1/bind";
     esp_http_client_config_t c = {};
@@ -123,6 +125,7 @@ void CloudLink::task(void* arg) {
     }
   }
   job.done.store(true);  // from here on the job belongs to the main loop
+  PriorityGuard::forgetThisTask();
   vTaskDelete(nullptr);
 }
 
@@ -187,6 +190,10 @@ void CloudLink::handle(const MqttService::Message& m) {
   JsonCommand c;
   if (!parseJsonCommand(m.payload, c)) {
     SC_LOGW(kTag, "Ignored a bad command for shutter %u", channel);
+    return;
+  }
+  if (expired(c.action, m.atMs, millis())) {
+    SC_LOGW(kTag, "Shutter %u: ignored an old command", channel);
     return;
   }
   if (ctx_.sync->duplicate(c.id, millis())) {

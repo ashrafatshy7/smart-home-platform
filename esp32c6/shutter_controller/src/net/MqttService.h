@@ -26,6 +26,7 @@ class MqttService {
   struct Message {
     char topic[128];
     char payload[256];  // commands and settings patches from Home Assistant
+    uint32_t atMs;      // when it arrived: an old movement is not executed (JsonCommand.h)
   };
 
   struct Broker {

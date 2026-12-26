@@ -57,7 +57,7 @@ class HaBridge {
   void publishSetting(const ha::Entity& e, int shutter);
   void publishFixed(uint8_t which);
   bool publishShutter(uint8_t i);
-  void handleJsonCommand(uint8_t index, const char* payload);
+  void handleJsonCommand(uint8_t index, const MqttService::Message& m);
   void publishSettings();
   void publishLearn();
   void publishDiag(uint32_t nowMs);

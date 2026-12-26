@@ -201,11 +201,6 @@ void WifiService::releaseProvEndpoints() {
     httpd_unregister_uri_handler(server, uri, HTTP_POST);  // not registered: nothing to do
 }
 
-void WifiService::waitForStop() {
-  const uint32_t start = millis();
-  while (stopping_ && millis() - start < kStopWaitMs) delay(10);  // only when switching modes
-}
-
 // ------------------------------------------------------------ main loop
 
 LinkFailure WifiService::classify(uint8_t reason) {
@@ -390,9 +385,17 @@ void WifiService::startServices() {
   ArduinoOTA.setHostname(cfg_->device.hostname);
   ArduinoOTA.setMdnsEnabled(false);  // mDNS is already running
   if (cfg_->device.otaPassword[0]) ArduinoOTA.setPassword(cfg_->device.otaPassword);
+  // onPrepare, not onStart: before onStart the flash is already being erased, and the
+  // library restarts by itself at the end.
+  ArduinoOTA.onPrepare([this]() {
+    if (updateStart_) updateStart_();
+  });
   ArduinoOTA.onStart([]() { SC_LOGW(kTag, "OTA update started"); });
   ArduinoOTA.onEnd([]() { SC_LOGW(kTag, "OTA update finished, restarting"); });
-  ArduinoOTA.onError([](ota_error_t e) { SC_LOGE(kTag, "OTA update failed (%u)", static_cast<unsigned>(e)); });
+  ArduinoOTA.onError([this](ota_error_t e) {
+    SC_LOGE(kTag, "OTA update failed (%u)", static_cast<unsigned>(e));
+    if (updateFailed_) updateFailed_();
+  });
   ArduinoOTA.begin();
   MDNS.enableArduino(3232, cfg_->device.otaPassword[0] != '\0');
 #endif
@@ -432,7 +435,6 @@ void WifiService::disconnectStation() {
 }
 
 bool WifiService::startSmartConfig() {
-  waitForStop();
   if (!WiFi.mode(WIFI_STA)) return false;
   provSession_[0] = '\0';
   if (!listenForApp()) {
@@ -463,7 +465,6 @@ void WifiService::stopSmartConfig() {
 }
 
 bool WifiService::startSoftAp() {
-  waitForStop();
   WiFi.disconnect();
   if (!WiFi.mode(WIFI_AP_STA)) return false;  // creates the AP interface and its DHCP server
 
@@ -517,7 +518,12 @@ void WifiService::stopSoftAp() {
 }
 
 bool WifiService::commitPending() {
-  if (!pendingValid_) return false;
+  if (!pendingValid_) {
+    if (!unsavedNetwork_) return false;
+    unsavedNetwork_ = !store_->save(*cfg_);  // another try
+    if (!unsavedNetwork_) SC_LOGI(kTag, "Network \"%s\" saved now", cfg_->wifi.ssid);
+    return !unsavedNetwork_;
+  }
   JsonDocument patch;
   patch["wifi"]["ssid"] = pendingSsid_;
   patch["wifi"]["password"] = pendingPassword_;
@@ -525,7 +531,13 @@ bool WifiService::commitPending() {
   const bool ok = store_->applyPatch(*cfg_, patch.as<JsonVariantConst>(), errors, warnings);
   patch.clear();
   if (ok) SC_LOGI(kTag, "Verified network \"%s\" saved", pendingSsid_);
-  else SC_LOGE(kTag, "Saving the new network failed:\n%s", errors.c_str());
+  else SC_LOGE(kTag, "Saving the new network failed, it is used until the next restart:\n%s", errors.c_str());
+  if (!ok) {
+    // It works, so stay on it: a reconnect must not go back to the old one.
+    strlcpy(cfg_->wifi.ssid, pendingSsid_, sizeof(cfg_->wifi.ssid));
+    strlcpy(cfg_->wifi.password, pendingPassword_, sizeof(cfg_->wifi.password));
+  }
+  unsavedNetwork_ = !ok;
   discardPending();
   return ok;
 }

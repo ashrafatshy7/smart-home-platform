@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../core/Log.h"
+#include "../core/PriorityGuard.h"
 #include "../core/Tasks.h"
 #include "../core/Types.h"
 
@@ -103,6 +104,9 @@ void MqttService::onEvent(void* arg, esp_event_base_t, int32_t, void* data) {
 // Runs in the MQTT client's task.
 void MqttService::handle(esp_mqtt_event_handle_t e) {
   switch (e->event_id) {
+    case MQTT_EVENT_BEFORE_CONNECT:
+      PriorityGuard::watchThisTask();  // the calculations of the TLS connection follow
+      break;
     case MQTT_EVENT_CONNECTED:
       refused_.store(false);
       connected_.store(true);
@@ -136,12 +140,17 @@ void MqttService::handle(esp_mqtt_event_handle_t e) {
       if (e->current_data_offset != 0 || e->data_len != e->total_data_len) break;
       if (e->retain) break;  // never act on retained commands (e.g. after a broker restart)
       Message m;
-      const size_t tl = static_cast<size_t>(e->topic_len) < sizeof(m.topic) - 1 ? e->topic_len : sizeof(m.topic) - 1;
-      const size_t dl = static_cast<size_t>(e->data_len) < sizeof(m.payload) - 1 ? e->data_len : sizeof(m.payload) - 1;
+      const size_t tl = static_cast<size_t>(e->topic_len);
+      const size_t dl = static_cast<size_t>(e->data_len);
+      if (tl >= sizeof(m.topic) || dl >= sizeof(m.payload)) {  // a cut message could mean something else
+        SC_LOGW(kTag, "Ignored a message that is too long (%u bytes)", static_cast<unsigned>(dl));
+        break;
+      }
       memcpy(m.topic, e->topic, tl);
       m.topic[tl] = '\0';
       memcpy(m.payload, e->data, dl);
       m.payload[dl] = '\0';
+      m.atMs = millis();
       if (xQueueSend(inbox_, &m, 0) != pdTRUE) dropped_.fetch_add(1);
       break;
     }

@@ -128,7 +128,7 @@ Home Assistant's **Start AP mode (Wi-Fi setup)** button does the same as `provis
 |---|---|
 | 433 MHz RF receiver DATA | GPIO 2, through a 4.7 kΩ / 10 kΩ divider |
 | Status LED | GPIO 8 (built-in RGB LED) |
-| Factory reset | GPIO 9 (the BOOT button): hold for 10 s |
+| Factory reset | GPIO 9 (the BOOT button): hold for 10 s. The pins and the relay polarity are kept |
 
 - **Receiver:** the XY-MK-5V from the **433 MHz** kit. VCC to **5V** (it outputs nothing on 3.3 V), GND to GND. Its DATA is 5 V, so it goes through a divider: DATA → 4.7 kΩ → GPIO 2, and GPIO 2 → 10 kΩ → GND. For range, solder a straight **17.3 cm** wire to its `ANT` pad. In the frequency test, remote 2 decoded on it but remote 1 decoded only on the 315 MHz receiver, so check remote 1 with this one.
 - **Buttons:** one leg to the GPIO, the diagonally opposite leg to GND. No resistor is needed (internal pull-up).
@@ -137,6 +137,14 @@ Home Assistant's **Start AP mode (Wi-Fi setup)** button does the same as `provis
 - **Relay contacts:** mains live to COM, NO to the motor's up (or down) wire; NC stays free. Neutral and earth go straight to the motor. The motor needs separate up and down wires (a 4-wire tubular motor).
 - **Interlock:** the two relays of a motor are never on together. When the motor reverses, both stay off for the *reverse delay* first. A relay is also never left on longer than the longest travel time + *end overrun* + 5 s, whatever else happens.
 - The factory relay pins avoid the strapping pins (4, 5, 8, 9, 15) and the JTAG pins (4–7), which can glitch during boot. A pin change is refused when the pin is already used, used by the flash, or is the USB port (the log says why).
+
+### Relay safety (3.3)
+
+- The pins and the relay polarity have a second copy in flash (`sc_hw`), which survives a factory reset and damaged settings. A board that is updated from an older version makes it by itself at the first start.
+- A **new** board does not know its wiring: the relays are not driven at all (fast red LED). Type `wiring` on the serial console, compare with the relay modules, correct with `set`, then type `wiring confirm`.
+- The relays go off before every restart and firmware upload. A timer of its own switches a relay off when the main loop hangs.
+- While a STOP button is held, nothing can move that shutter: no app, cloud, remote or Home Assistant. UP and DOWN together stop it until both are released.
+- The reverse delay is at least 300 ms, whatever the settings say.
 
 ## Travel times and position
 
@@ -150,7 +158,9 @@ Per shutter, in **seconds** (decimals allowed, e.g. `24.5`), on the device page 
 
 To measure a travel time: close the shutter fully, then time a full open with a stopwatch. Do the same for closing.
 
-The position (0 = closed, 100 = open) is estimated from these times. It is saved in flash whenever a shutter stops, so it survives a restart. A move to an intermediate position stops the motor when the computed time is reached. A full open or close always runs to the end plus the overrun. If the estimate drifts, one full open or close fixes it. You can also press *Mark as fully open* / *Mark as fully closed* in Home Assistant.
+The position (0 = closed, 100 = open) is estimated from these times. It is removed from flash when a movement starts and saved when it ends, so it survives a restart. A move to an intermediate position stops the motor when the computed time is reached. A full open or close always runs to the end plus the overrun. If the estimate drifts, one full open or close fixes it. You can also press *Mark as fully open* / *Mark as fully closed* in Home Assistant.
+
+After a power cut during a movement (and on a new board) the position is **unknown**. Nothing moves by itself. *Open* and *Close* then always run the full travel time plus the overrun (the motors need limit switches), and the position is known again. A move to an intermediate position first goes all the way up and then down to its target. Until then the app shows "position unknown" and Home Assistant shows the cover as unknown.
 
 ## Remotes
 
@@ -187,7 +197,7 @@ Travel times, overrun, reverse delay, remote codes, button timing, LED brightnes
 
 Shutter and device names are changed with Home Assistant's own rename.
 
-Over USB serial, any setting can also be sent as JSON with `set` (only the keys you send change; the controller restarts):
+Over USB serial, any setting can also be sent as JSON with `set` (only the keys you send change; the controller restarts when the setting needs it):
 
 ```
 set {"shutters":[{"travel_up_s":24.5,"travel_down_s":22}]}
@@ -244,6 +254,7 @@ set {...} | wifi <ssid> [pass] | mqtt <host> [port] [user] [pass]
 pairing | provision ez|ap|stop | clients [forget]
 cloud | cloud <token>
 loglevel debug | restart | factory-reset
+wiring | wiring confirm
 ```
 
 `cloud` shows the server, the account and the line for the server's factory list (device ID and the hash of the device's secret; the secret itself is never shown). `cloud <token>` joins an account without the app, only in the development build: `npm run try` in the `server` folder prints the token.

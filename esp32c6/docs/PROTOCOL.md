@@ -216,12 +216,15 @@ GPIO pins, relay polarity, RF settings and passwords are not reachable from the 
   "net":{"state":"READY","ssid":"Home","rssi":-58,"ip":"192.168.1.40","mqtt":"off|connected|disconnected","pairing":false,
          "cloud":"off|synced|pending|disconnected"},"rev":16777233,
   "cloud":{"state":"none|joining|joined|failed|refused","connected":true,"error":"already_owned"},
-  "channels":[{"ch":1,"name":"Living room","state":"opening","motion":"opening","position":42.5,"estimated":true,"target":80}]}}
+  "channels":[{"ch":1,"name":"Living room","state":"opening","motion":"opening","position":42.5,"estimated":true,"positionKnown":true,"target":80}]}}
 ```
 
 Sent to every session when anything changes (any source: app, push buttons, RF
 remote, Home Assistant, timeouts), at most every 250 ms, and once right after a
 session opens. `position` is estimated from the travel times (`estimated: true`).
+3.3 adds `positionKnown` (here and in section 8): `false` on a new board and after a power
+cut during a movement, until the shutter has run to an end once; `position` is then only a
+placeholder. `open` / `close` run the full travel time, a position in between goes up first.
 3.0 adds `net.cloud` (does the MQTT broker have the latest state? section 8) and
 `rev`, the device's state revision. 3.2 adds `cloud` (section 9); `net.mqtt` is about Home
 Assistant and always `off` in the production build.

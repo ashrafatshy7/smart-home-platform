@@ -89,7 +89,11 @@ export function ShutterCard({
           </Text>
           <Text variant="caption" color={channel.motion === 'idle' ? c.textMuted : c.accent}>
             {online ? label(channel) : t('common.offline')}
-            {online && showPosition ? ` · ${Math.round(channel.position)}% (${t('common.estimated')})` : ''}
+            {!online || !showPosition
+              ? ''
+              : channel.positionKnown
+                ? ` · ${Math.round(channel.position)}% (${t('common.estimated')})`
+                : ` · ${t('device.positionUnknown')}`}
           </Text>
         </View>
         <ShutterControls deviceId={deviceId} ch={channel.ch} disabled={!online} />

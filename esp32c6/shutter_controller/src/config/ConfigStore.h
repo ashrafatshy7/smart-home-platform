@@ -20,8 +20,13 @@ class ConfigStore {
   // Loads the stored configuration on top of the factory defaults. Returns false
   // when nothing usable was stored (defaults or a partial fallback are used then).
   bool load(AppConfig& cfg);
+  // Whether the pins and the relay polarity are known (stored, or confirmed). When
+  // they are not, the relays must not be driven (see WiringStore.h).
+  bool wiringKnown() const { return wiringKnown_; }
+  // The user says the wiring in cfg is right.
+  bool confirmWiring(const AppConfig& cfg);
   bool save(const AppConfig& cfg);
-  void erase();
+  void erase();  // keeps the pins and the relay polarity (WiringStore)
 
   // Merges `patch` into cfg, validates and stores the result. cfg is unchanged
   // when the patch is rejected. `errors` / `warnings` are human readable, one per line.
@@ -47,6 +52,9 @@ class ConfigStore {
   const String& loadMessages() const { return loadMessages_; }
 
  private:
+  bool saveJson(const AppConfig& cfg);
+
+  bool wiringKnown_ = false;
   bool lastLoadOk_ = false;
   String loadMessages_;
   uint32_t revision_ = 0;

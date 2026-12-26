@@ -16,6 +16,7 @@ bool ShutterDeviceModel::channel(uint8_t index, ChannelState& out) const {
   out.lastSource = c_.lastSource(index);
   out.position = s.position();
   out.positionEstimated = true;  // computed from the travel times; there is no position sensor
+  out.positionKnown = s.positionKnown();
   switch (s.motion()) {
     case Shutter::Motion::Opening: out.motion = ChannelMotion::Opening; break;
     case Shutter::Motion::Closing: out.motion = ChannelMotion::Closing; break;

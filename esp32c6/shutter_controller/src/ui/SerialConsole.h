@@ -4,6 +4,9 @@
 // when the controller is not on the network yet.
 
 #include <Arduino.h>
+#include <ArduinoJson.h>
+
+#include <functional>
 
 #include "../config/Config.h"
 
@@ -32,6 +35,8 @@ class SerialConsole {
     ClientRegistry* clients;
     SyncManager* sync;
     CloudLink* cloud;
+    // Same path as the app and Home Assistant: applied at once where possible.
+    std::function<bool(JsonVariantConst patch, String& errors, bool& restarting)> applyPatch;
   };
 
   void begin(Stream& io, const Context& ctx);
@@ -43,6 +48,7 @@ class SerialConsole {
   void status();
   void rf();
   void pins();
+  void wiring(const char* arg);
   void printConfig();
   void pairing();
   void cloud(const char* token);

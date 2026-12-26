@@ -2,6 +2,9 @@
 
 #include <math.h>
 
+#include <memory>
+#include <new>
+
 #include "../core/Log.h"
 
 namespace sc {
@@ -12,7 +15,7 @@ constexpr const char* kPosNamespace = "sc_pos";
 constexpr uint32_t kLearnPressTimeoutMs = 30000;
 constexpr uint32_t kLearnReleaseTimeoutMs = 3000;  // the release code follows within ~1-2 s
 constexpr uint32_t kRelaySafetyMarginMs = 5000;
-constexpr float kPersistStep = 0.5f;  // percent
+constexpr uint32_t kSaveRetryMs = 60000;
 
 void key(char* out, size_t cap, uint8_t i) { snprintf(out, cap, "p%u", static_cast<unsigned>(i)); }
 
@@ -29,16 +32,21 @@ bool ShutterController::begin(AppConfig& cfg, ConfigStore& store) {
   for (uint8_t i = 0; i < kShutterCount; ++i) {
     ShutterConfig& sc = cfg.shutters[i];
     relays_[i].configure(sc.relay, relayMaxOnMs(sc), sc.name);
-    relaysOk_[i] = relays_[i].begin();
+    // Unknown wiring: the pins are not touched at all. A guess could switch both
+    // relays of a motor on.
+    relaysOk_[i] = store.wiringKnown() && relays_[i].begin();
+    if (!store.wiringKnown()) SC_LOGE(kTag, "%u: blocked, the wiring is not confirmed (serial: wiring)", i + 1);
     allOk &= relaysOk_[i];
 
     char k[8];
     key(k, sizeof(k), i);
-    const float pos = prefsOk_ ? prefs_.getFloat(k, 0.0f) : 0.0f;
-    saved_[i] = pos;
-    shutters_[i].begin(i, &sc, &relays_[i], pos, now);
-    SC_LOGI(kTag, "%u: \"%s\" up %.1f s, down %.1f s, position %.0f %%", i + 1, sc.name, sc.travelUpMs / 1000.0f,
-            sc.travelDownMs / 1000.0f, pos);
+    const float pos = prefsOk_ && prefs_.isKey(k) ? prefs_.getFloat(k, NAN) : NAN;
+    const bool known = pos >= 0.0f && pos <= 100.0f;  // false for NAN
+    shutters_[i].begin(i, &sc, &relays_[i], pos, known, now);
+    unsaved_[i] = false;
+    SC_LOGI(kTag, "%u: \"%s\" up %.1f s, down %.1f s", i + 1, sc.name, sc.travelUpMs / 1000.0f, sc.travelDownMs / 1000.0f);
+    if (known) SC_LOGI(kTag, "%u: position %.0f %%", i + 1, pos);
+    else SC_LOGW(kTag, "%u: position unknown until it was fully opened or closed", i + 1);
   }
   return allOk;
 }
@@ -63,15 +71,15 @@ void ShutterController::setLearnMessage(const char* message) {
 void ShutterController::loop(uint32_t nowMs) {
   for (uint8_t i = 0; i < kShutterCount; ++i) {
     shutters_[i].loop(nowMs);
-    persist(i, false);
+    persist(i);
   }
   if (learnStage_ != LearnStage::Idle && timeReached(nowMs, learnDeadlineMs_)) {
     if (learnStage_ == LearnStage::WaitPress) {
-      finishLearn("Timed out: no remote code received", false);
+      finishLearn("Timed out: no remote code received");
     } else {
       // No release code arrived: some remotes have none. Keep the button code.
-      storeLearned(kNoCode);
-      finishLearn("Learned the button code (no release code was received)", true);
+      finishLearn(storeLearned(kNoCode) ? "Learned the button code (no release code was received)"
+                                        : "Not learned: saving to flash failed");
     }
   }
 }
@@ -89,6 +97,17 @@ bool ShutterController::command(uint8_t index, ShutterAction action, float posit
     SC_LOGW(kTag, "%u: ignored %s, the relays are not configured", index + 1, toString(action));
     return false;
   }
+  if (action == ShutterAction::Stop) {
+    ++stops_[index];
+  } else if (halted_ || held_[index]) {
+    SC_LOGW(kTag, "%u: ignored %s (%s), %s", index + 1, toString(action), toString(source),
+            halted_ ? "the controller is about to restart" : "its buttons hold it (STOP, or UP and DOWN together)");
+    return false;
+  }
+  if (action == ShutterAction::SetPosition && !(position >= 0.0f && position <= 100.0f)) {
+    SC_LOGW(kTag, "%u: ignored a position that is not 0..100 (%s)", index + 1, toString(source));
+    return false;
+  }
   if (action == ShutterAction::SetPosition)
     SC_LOGI(kTag, "%u: set position %.0f %% (%s)", index + 1, position, toString(source));
   else
@@ -97,13 +116,16 @@ bool ShutterController::command(uint8_t index, ShutterAction action, float posit
   if (!shutters_[index].command(action, position, millis()))
     SC_LOGI(kTag, "%u: already fully %s, relays not switched", index + 1,
             shutters_[index].positionPercent() >= 50 ? "open" : "closed");
+  if (shutters_[index].motion() != Shutter::Motion::Idle) forgetSaved(index);
   return true;  // accepted: nothing to do is not an error for the caller
 }
 
 void ShutterController::calibrate(uint8_t index, float position) {
-  if (index >= kShutterCount) return;
+  if (index >= kShutterCount || !(position >= 0.0f && position <= 100.0f)) return;
   shutters_[index].setKnownPosition(position, millis());
-  persist(index, true);
+  unsaved_[index] = true;
+  saveRetryAtMs_[index] = millis();
+  persist(index);  // or after the running movement
   SC_LOGI(kTag, "%u: position set to %.0f %%", index + 1, position);
 }
 
@@ -137,12 +159,16 @@ bool ShutterController::identify(uint64_t code, uint8_t& shutter, MotorCommand& 
 
 void ShutterController::onRfCode(const RfEvent& e) {
   if (learnStage_ != LearnStage::Idle) {
+    // A STOP that is already known also works while a button is learned.
+    stopByRemote(aok::remoteIdOf(e.code), aok::channelOf(e.code), aok::commandOf(e.code));
     learnCode(e.code, e.atMs);
     return;
   }
   const uint32_t id = aok::remoteIdOf(e.code);
   const uint16_t ch = aok::channelOf(e.code);
   const int16_t cmd = aok::commandOf(e.code);
+  // STOP first, and a code that stops one shutter never moves another.
+  if (stopByRemote(id, ch, cmd)) return;
   // A remote may be shared by several shutters, so check them all.
   for (uint8_t i = 0; i < kShutterCount; ++i) {
     const RemoteCodes& r = cfg_->shutters[i].rf;
@@ -150,10 +176,29 @@ void ShutterController::onRfCode(const RfEvent& e) {
     MotorCommand button;
     if (cmd == r.up) button = MotorCommand::Up;
     else if (cmd == r.down) button = MotorCommand::Down;
-    else if (cmd == r.stop) button = MotorCommand::Stop;
     else continue;  // a release code, or a button that is not mapped
     command(i, actionOf(button), 0, CommandSource::Remote);
   }
+}
+
+bool ShutterController::stopByRemote(uint32_t id, uint16_t channel, int16_t cmd) {
+  bool any = false;
+  for (uint8_t i = 0; i < kShutterCount; ++i) {
+    const RemoteCodes& r = cfg_->shutters[i].rf;
+    if (!r.listen || r.stop == kNoCode || r.stop != cmd || r.remoteId != id || r.channel != channel) continue;
+    command(i, ShutterAction::Stop, 0, CommandSource::Remote);
+    any = true;
+  }
+  return any;
+}
+
+// A code that a STOP button of either shutter sends (also when it is released).
+bool ShutterController::isStopCode(uint32_t id, uint16_t channel, uint8_t cmd) const {
+  for (const ShutterConfig& s : cfg_->shutters) {
+    const RemoteCodes& r = s.rf;
+    if (remoteConfigured(r) && r.remoteId == id && r.channel == channel && (r.stop == cmd || r.stopRelease == cmd)) return true;
+  }
+  return false;
 }
 
 // ------------------------------------------------------------ learning
@@ -174,7 +219,7 @@ bool ShutterController::startLearn(uint8_t shutter, MotorCommand button, uint32_
 }
 
 void ShutterController::cancelLearn() {
-  if (learnStage_ != LearnStage::Idle) finishLearn("Cancelled", false);
+  if (learnStage_ != LearnStage::Idle) finishLearn("Cancelled");
 }
 
 void ShutterController::learnCode(uint64_t code, uint32_t nowMs) {
@@ -183,6 +228,13 @@ void ShutterController::learnCode(uint64_t code, uint32_t nowMs) {
   const uint8_t cmd = aok::commandOf(code);
 
   if (learnStage_ == LearnStage::WaitPress) {
+    if (learn_.button != MotorCommand::Stop && isStopCode(id, ch, cmd)) {
+      char msg[sizeof(learn_.message)];
+      snprintf(msg, sizeof(msg), "That is a STOP button. Press %s on the remote for %s (if it is wrong, learn STOP first)",
+               toString(learn_.button), cfg_->shutters[learn_.shutter].name);
+      setLearnMessage(msg);
+      return;
+    }
     learnRemoteId_ = id;
     learnChannel_ = ch;
     learnPress_ = cmd;
@@ -196,15 +248,21 @@ void ShutterController::learnCode(uint64_t code, uint32_t nowMs) {
   }
   if (id != learnRemoteId_ || ch != learnChannel_ || cmd == learnPress_) return;  // another remote, or a repeat
 
-  storeLearned(cmd);
+  if (!storeLearned(cmd)) {
+    finishLearn("Not learned: saving to flash failed");
+    return;
+  }
   char msg[96];
   snprintf(msg, sizeof(msg), "Learned %s: remote %06lX channel %04X, code %02X, release %02X", toString(learn_.button),
            static_cast<unsigned long>(id), ch, learnPress_, cmd);
-  finishLearn(msg, true);
+  finishLearn(msg);
 }
 
-void ShutterController::storeLearned(int16_t release) {
-  RemoteCodes& r = cfg_->shutters[learn_.shutter].rf;
+// The new codes are used only once they are saved.
+bool ShutterController::storeLearned(int16_t release) {
+  std::unique_ptr<AppConfig> next(new (std::nothrow) AppConfig(*cfg_));
+  if (!next) return false;
+  RemoteCodes& r = next->shutters[learn_.shutter].rf;
   // Another remote than before: its old codes do not apply any more.
   if (r.remoteId != learnRemoteId_ || r.channel != learnChannel_)
     r.up = r.upRelease = r.stop = r.stopRelease = r.down = r.downRelease = kNoCode;
@@ -215,32 +273,67 @@ void ShutterController::storeLearned(int16_t release) {
     case MotorCommand::Down: r.down = learnPress_; r.downRelease = release; break;
     case MotorCommand::Stop: r.stop = learnPress_; r.stopRelease = release; break;
   }
+  if (!store_->save(*next)) return false;
+  cfg_->shutters[learn_.shutter].rf = r;
+  return true;
 }
 
-void ShutterController::finishLearn(const char* message, bool save) {
-  if (save && !store_->save(*cfg_)) message = "Learned, but saving to flash failed";
+void ShutterController::finishLearn(const char* message) {
   setLearnMessage(message);
   learn_.active = false;
   learnStage_ = LearnStage::Idle;
   SC_LOGI(kTag, "Learn: %s", message);
 }
 
-// ------------------------------------------------------------ persistence
+// ------------------------------------------------------------ safety
 
-void ShutterController::persist(uint8_t i, bool force) {
-  if (!prefsOk_) return;
-  const Shutter& s = shutters_[i];
-  if (!force && !s.idle()) return;  // write once the shutter stops, not while it moves
-  const float p = s.position();
-  if (!force && fabsf(p - saved_[i]) < kPersistStep) return;
-  char k[8];
-  key(k, sizeof(k), i);
-  prefs_.putFloat(k, p);
-  saved_[i] = p;
+void ShutterController::setHeld(uint8_t index, bool held) {
+  if (index >= kShutterCount || held_[index] == held) return;
+  held_[index] = held;
+  if (held) command(index, ShutterAction::Stop, 0, CommandSource::Button);
 }
 
-void ShutterController::persistAll() {
-  for (uint8_t i = 0; i < kShutterCount; ++i) persist(i, true);
+void ShutterController::halt(const char* why) {
+  halted_ = true;
+  for (uint8_t i = 0; i < kShutterCount; ++i) {
+    if (!shutters_[i].idle()) {
+      SC_LOGW(kTag, "%u: stopped (%s)", i + 1, why);
+      ++stops_[i];
+      shutters_[i].command(ShutterAction::Stop, 0, millis());
+      shutters_[i].loop(millis() + 1);  // the stop may carry the next millisecond
+    }
+    persist(i);
+  }
+}
+
+// ------------------------------------------------------------ persistence
+
+// The moment a movement starts. When it fails the shutter still moves, otherwise worn-out
+// flash would also disable the buttons on the wall; only a power cut during this
+// movement then leaves a wrong position.
+void ShutterController::forgetSaved(uint8_t i) {
+  if (unsaved_[i] || !prefsOk_) return;
+  unsaved_[i] = true;
+  saveRetryAtMs_[i] = millis();
+  char k[8];
+  key(k, sizeof(k), i);
+  if (prefs_.isKey(k) && !prefs_.remove(k))
+    SC_LOGE(kTag, "%u: the saved position could not be cleared; a power cut now would leave a wrong one", i + 1);
+}
+
+// After a movement: only a position that is known.
+void ShutterController::persist(uint8_t i) {
+  const Shutter& s = shutters_[i];
+  if (!prefsOk_ || !unsaved_[i] || !s.idle() || !s.positionKnown()) return;
+  if (!timeReached(millis(), saveRetryAtMs_[i])) return;
+  char k[8];
+  key(k, sizeof(k), i);
+  if (prefs_.putFloat(k, s.position()) == sizeof(float)) {
+    unsaved_[i] = false;
+    return;
+  }
+  SC_LOGE(kTag, "%u: saving the position failed, trying again in a minute", i + 1);
+  saveRetryAtMs_[i] = millis() + kSaveRetryMs;
 }
 
 void ShutterController::erasePositions() {

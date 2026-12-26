@@ -112,6 +112,17 @@ static void testCommand() {
   CHECK(parseJsonCommand("{\"action\":\"open\",\"id\":\"0123456789012345678901234567890123456789\"}", c) && !c.id[0]);
 }
 
+static void testExpired() {
+  // Waited in the queue for a blocked main loop: movements are dropped, STOP never.
+  CHECK(!expired(ShutterAction::Open, 1000, 1000 + kMaxCommandAgeMs));
+  CHECK(expired(ShutterAction::Open, 1000, 1001 + kMaxCommandAgeMs));
+  CHECK(expired(ShutterAction::SetPosition, 0xFFFFFFF0u, 6000));
+  CHECK(!expired(ShutterAction::Stop, 1000, 1000 + 3600000));
+  CHECK(!expired(ShutterAction::Close, 1002, 1000));  // arrived in this very pass
+  JsonCommand c;
+  CHECK(!parseJsonCommand("{\"action\":\"position\",\"position\":NaN}", c));
+}
+
 int main(int argc, char** argv) {
   if (argc == 4 && !strcmp(argv[1], "request")) return puts(request(argv[2], argv[3]).c_str()) < 0;
   if (argc == 4 && !strcmp(argv[1], "response")) {
@@ -126,6 +137,7 @@ int main(int argc, char** argv) {
   testRequest();
   testResponse();
   testCommand();
+  testExpired();
   if (failures) return printf("%d check(s) failed\n", failures), 1;
   puts("cloud: all tests passed");
   return 0;

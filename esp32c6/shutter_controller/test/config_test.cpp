@@ -31,6 +31,10 @@ void Log::write(LogLevel, const char* tag, const char* fmt, ...) {
 void Log::history(String& out) { out = ""; }
 }  // namespace sc
 
+uint32_t gNowMs = 0;
+int gPin[64];
+bool gPinReady[64];
+
 static int gFailures = 0;
 #define CHECK(cond)                                            \
   do {                                                         \
@@ -295,7 +299,118 @@ static void testCorruptStorage() {
   CHECK(memcmp(&cfg, &def, sizeof(cfg)) == 0);
 }
 
+static bool shutter1UpLow(const AppConfig& c) {
+  return !c.shutters[0].relay.upActiveHigh && c.shutters[0].relay.downActiveHigh && c.shutters[1].relay.upActiveHigh;
+}
+
+static void testWiring() {
+  printf("Pins and relay polarity survive an update, a factory reset and damaged settings\n");
+  // The settings of firmware 3.2.3: polarity set, no second copy, an unrelated name.
+  auto oldBoard = [](const char* extra) {
+    Preferences::store().clear();
+    AppConfig c;
+    makeDefaultConfig(c);
+    c.shutters[0].relay.upActiveHigh = false;
+    JsonDocument d;
+    ConfigStore::toJson(c, d.to<JsonObject>(), false);
+    JsonDocument more;
+    deserializeJson(more, extra);
+    for (JsonPairConst kv : more.as<JsonObjectConst>()) d[kv.key()] = kv.value();
+    String text;
+    serializeJson(d, text);
+    Preferences p;
+    p.begin("sc_cfg");
+    p.putBytes("json", text.c_str(), text.length());
+  };
+  AppConfig cfg;
+  {
+    oldBoard("{}");
+    ConfigStore s;
+    CHECK(s.load(cfg) && s.wiringKnown() && shutter1UpLow(cfg));  // the update keeps the motors working
+    s.erase();  // factory reset
+    ConfigStore after;
+    CHECK(!after.load(cfg) && after.wiringKnown() && shutter1UpLow(cfg));
+    CHECK(strcmp(cfg.shutters[0].name, "Shutter 1") == 0);
+    Preferences p;
+    p.begin("sc_cfg");
+    p.putBytes("json", "{not json", 9);
+    CHECK(!after.load(cfg) && after.wiringKnown() && shutter1UpLow(cfg));
+  }
+  {
+    // One bad value somewhere else, on the very first start with the new firmware.
+    oldBoard(R"({"mqtt":{"port":70000}})");
+    ConfigStore s;
+    CHECK(!s.load(cfg) && s.wiringKnown() && shutter1UpLow(cfg));
+  }
+  {
+    // A stored wiring that is itself wrong is not trusted.
+    oldBoard(R"({"shutters":[{"relay":{"up_pin":18,"down_pin":1,"active_high":true}},{"relay":{"up_pin":10,"down_pin":11,"active_high":true}}]})");
+    ConfigStore s;
+    CHECK(!s.load(cfg) && !s.wiringKnown());
+  }
+  {
+    // Settings without the relay part do not count as knowing the wiring.
+    Preferences::store().clear();
+    Preferences p;
+    p.begin("sc_cfg");
+    p.putBytes("json", "{}", 2);
+    ConfigStore s;
+    CHECK(s.load(cfg) && !s.wiringKnown());
+  }
+  {
+    // A new board: unknown, also after other settings were saved; then confirmed.
+    Preferences::store().clear();
+    ConfigStore s;
+    String e, w;
+    CHECK(!s.load(cfg) && !s.wiringKnown());
+    CHECK(patch(s, cfg, R"({"wifi":{"ssid":"home"},"shutters":[{"relay":{"dead_time_ms":600}}]})", e, w));
+    ConfigStore again;
+    CHECK(again.load(cfg) && !again.wiringKnown());
+    CHECK(again.confirmWiring(cfg) && again.wiringKnown());
+    ConfigStore third;
+    CHECK(third.load(cfg) && third.wiringKnown());
+  }
+  {
+    // A changed polarity reaches the second copy; a damaged copy is not used.
+    Preferences::store().clear();
+    ConfigStore s;
+    String e, w;
+    s.load(cfg);
+    s.confirmWiring(cfg);
+    CHECK(patch(s, cfg, R"({"shutters":[{},{"relay":{"down_active_high":false}}]})", e, w));
+    s.erase();
+    CHECK(!s.load(cfg) && s.wiringKnown() && !cfg.shutters[1].relay.downActiveHigh);
+    Preferences::store()["sc_hw"]["wiring"][5] ^= 1;
+    CHECK(!s.load(cfg) && !s.wiringKnown());
+  }
+  {
+    // A write that fails changes nothing.
+    oldBoard("{}");
+    ConfigStore s;
+    String e, w;
+    s.load(cfg);
+    Preferences::failWrites() = true;
+    CHECK(!patch(s, cfg, R"({"shutters":[{"relay":{"up_active_high":true}}]})", e, w));
+    Preferences::failWrites() = false;
+    CHECK(shutter1UpLow(cfg));
+    CHECK(s.load(cfg) && shutter1UpLow(cfg));
+  }
+}
+
+static void testPercent() {
+  printf("Numbers typed by hand\n");
+  float v = -1;
+  CHECK(parsePercent("0", v) && v == 0);
+  CHECK(parsePercent("100", v) && v == 100);
+  CHECK(parsePercent("42.5", v) && v == 42.5f);
+  for (const char* bad : {"", "abc", "nan", "inf", "1.2bad", "1.2.3", "101", "-1", "0x10", "1e1", " 5", "5 ", ".", "+5"})
+    CHECK(!parsePercent(bad, v));
+  CHECK(!parsePercent(nullptr, v) && v == 42.5f);
+}
+
 int main() {
+  testPercent();
+  testWiring();
   testDefaults();
   testRoundTrip();
   testPatchSeconds();

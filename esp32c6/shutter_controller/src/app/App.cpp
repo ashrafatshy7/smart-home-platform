@@ -1,6 +1,9 @@
 #include "App.h"
 
 #include <Arduino.h>
+#if ARDUINO_USB_CDC_ON_BOOT
+#include <hal/usb_serial_jtag_ll.h>
+#endif
 
 #include "../core/Log.h"
 #include "../core/NvsMigration.h"
@@ -13,6 +16,9 @@ namespace {
 constexpr const char* kTag = "app";
 constexpr uint32_t kSerialWaitMs = 1500;  // time for the USB serial monitor to attach
 constexpr uint32_t kRestartDelayMs = 1500;
+#if ARDUINO_USB_CDC_ON_BOOT
+constexpr size_t kSerialBuffer = 8192;  // the longest answer, "log", is 6 KB
+#endif
 }  // namespace
 
 MqttService* App::homeAssistant() {
@@ -25,25 +31,49 @@ MqttService* App::homeAssistant() {
 
 void App::setup() {
   vTaskPrioritySet(nullptr, kMainLoopPriority);  // setup() and loop() run in the same task
+
+  // First of all: every relay off. Until then the pins float, and a relay module
+  // may switch on. (The log keeps these lines until the serial port is there.)
+  // On the first boot with the 3.x partition table the settings, the identity, the
+  // positions and the paired apps are copied from the old NVS area before that.
+  NvsMigration::run();
+  store_.load(config_);
+  hardwareOk_ &= shutters_.begin(config_, store_);
+
+#if ARDUINO_USB_CDC_ON_BOOT
+  // The log must never hold up the relays and the buttons: with a computer that is
+  // connected but does not read, one line could wait 2 s. Lines are dropped instead.
+  Serial.setTxBufferSize(kSerialBuffer);
+  Serial.setTxTimeoutMs(0);
+#endif
   Serial.begin(115200);
+#if ARDUINO_USB_CDC_ON_BOOT
+  // Bytes that came in before begin() are still in the hardware, but begin() cleared
+  // their interrupt: nobody reads them, and the port would take no input any more, not
+  // even after a reset. Throw them away; the next ones raise the interrupt again.
+  {
+    uint8_t old[64];
+    noInterrupts();
+    usb_serial_jtag_ll_read_rxfifo(old, sizeof(old));
+    interrupts();
+  }
+#endif
   const uint32_t start = millis();
   while (!Serial && millis() - start < kSerialWaitMs) delay(10);
+  {
+    String early;
+    Log::history(early);
+    Serial.print(early);
+  }
   Log::begin(Serial);
   SC_LOGI(kTag, "%s %s %s (%s)", kFirmwareName, kFirmwareVersion, kBuildName, kBuildDate);
 
-  // First boot on the 3.x partition table: copy the settings, the identity, the
-  // positions and the paired apps from the old NVS area before anything reads them.
-  NvsMigration::run();
-
-  store_.load(config_);
   Log::setLevel(static_cast<LogLevel>(config_.device.logLevel));
 
   led_.begin(config_.led.pin, config_.led.brightness);
   led_.setMode(LedMode::Boot, millis());
 
-  // Shutters, buttons and the receiver first: local control works whatever the
-  // network does.
-  hardwareOk_ &= shutters_.begin(config_, store_);
+  // Buttons and the receiver before the network: local control works whatever it does.
   hardwareOk_ &= rx_.begin(config_.rf, &shutters_);
   buttons_.begin(config_, shutters_);
 
@@ -55,6 +85,8 @@ void App::setup() {
   server_.begin(bridge_, api_, web_);
 
   wifi_.begin(config_, store_, identity_, server_.handlePtr());
+  // The main loop stands still during an upload.
+  wifi_.setUpdateHooks([this] { shutters_.halt("firmware update"); }, [this] { shutters_.release(); });
 
   sync_.begin(config_, model_, identity_.deviceId());
   cloud_.begin(CloudLink::Context{&config_, &identity_, &shutters_, &sync_});
@@ -82,7 +114,10 @@ void App::setup() {
                                }},
              server_);
   console_.begin(Serial, SerialConsole::Context{&config_, &store_, &shutters_, &rx_, &wifi_, homeAssistant(),
-                                                &identity_, &clients_, &sync_, &cloud_});
+                                                &identity_, &clients_, &sync_, &cloud_,
+                                                [this](JsonVariantConst p, String& errors, bool& restarting) {
+                                                  return applyPatch(p, errors, restarting);
+                                                }});
 
   SC_LOGI(kTag, "Device %s, %u paired app(s)", identity_.deviceId(), clients_.count());
   if (!hardwareOk_) SC_LOGE(kTag, "Some hardware could not be started: check the settings");
@@ -175,6 +210,7 @@ void App::updateLed(uint32_t nowMs) {
 
 bool App::applyPatch(JsonVariantConst patch, String& errors, bool& restarting) {
   const AppConfig before = config_;
+  const bool wiringKnown = store_.wiringKnown();
   String warnings;
   restarting = false;
   if (!store_.applyPatch(config_, patch, errors, warnings)) {
@@ -182,7 +218,7 @@ bool App::applyPatch(JsonVariantConst patch, String& errors, bool& restarting) {
     return false;
   }
   if (warnings.length()) SC_LOGD(kTag, "Settings warnings:\n%s", warnings.c_str());
-  if (ConfigStore::restartNeeded(before, config_)) {
+  if (ConfigStore::restartNeeded(before, config_) || store_.wiringKnown() != wiringKnown) {
     restarting = true;
     System::scheduleRestart(kRestartDelayMs, "settings changed");
     return true;
@@ -197,14 +233,13 @@ bool App::applyPatch(JsonVariantConst patch, String& errors, bool& restarting) {
 }
 
 void App::restart() {
+  shutters_.halt("restart");  // stops, saves the positions and blocks new movements
   if (System::factoryResetPending()) {
     SC_LOGW(kTag, "Factory reset: erasing settings, positions, paired apps and the cloud login (the device identity stays)");
     shutters_.erasePositions();
     store_.erase();
     clients_.clear();
     cloud_.erase();
-  } else {
-    shutters_.persistAll();
   }
   SC_LOGW(kTag, "Restarting (%s)", System::restartReason());
   Serial.flush();

@@ -11,8 +11,23 @@
 #include <string>
 
 #define PIN_RGB_LED 8
+#define IRAM_ATTR
 
 class Print {};
+
+// ---- clock and pins of the simulated board (test/board_test.cpp owns them)
+#define HIGH 1
+#define LOW 0
+#define INPUT_PULLUP 5
+#define OUTPUT 3
+extern uint32_t gNowMs;
+extern int gPin[64];
+extern bool gPinReady[64];  // pinMode() was called
+inline uint32_t millis() { return gNowMs; }
+inline void pinMode(int pin, int) { gPinReady[pin] = true; }
+// Like the Arduino core: a pin without pinMode() ignores the write.
+inline void digitalWrite(int pin, int v) { if (gPinReady[pin]) gPin[pin] = v; }
+inline int digitalRead(int pin) { return gPin[pin]; }
 
 class String {
  public:
@@ -40,6 +55,10 @@ class String {
   bool operator!=(const String& o) const { return s_ != o.s_; }
   int indexOf(char c, unsigned from = 0) const {
     const size_t p = s_.find(c, from);
+    return p == std::string::npos ? -1 : static_cast<int>(p);
+  }
+  int indexOf(const char* t) const {
+    const size_t p = s_.find(t);
     return p == std::string::npos ? -1 : static_cast<int>(p);
   }
   String substring(unsigned from, unsigned to) const { return String(s_.substr(from, to - from)); }

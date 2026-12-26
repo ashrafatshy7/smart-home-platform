@@ -11,6 +11,7 @@
 #include "../core/Log.h"
 #include "Defaults.h"
 #include "PinRules.h"
+#include "WiringStore.h"
 
 namespace sc {
 namespace {
@@ -535,36 +536,61 @@ bool ConfigStore::validate(const AppConfig& c, String& errors, String& warnings)
 
 // ============================================================ storage
 
-bool ConfigStore::load(AppConfig& cfg) {
-  makeDefaultConfig(cfg);
-  lastLoadOk_ = false;
-  loadMessages_ = "";
-
+// Reads the stored text. False when there is none or it could not be read whole.
+static bool readStored(std::unique_ptr<char[]>& buf, size_t& len, String& message) {
   Preferences prefs;
-  if (!prefs.begin(kNamespace, true)) {
-    SC_LOGI(kTag, "No stored configuration: using factory defaults");
-    return false;
-  }
-  const size_t len = prefs.getBytesLength(kKey);
+  len = 0;
+  if (prefs.begin(kNamespace, true)) len = prefs.getBytesLength(kKey);
   if (len == 0) {
     prefs.end();
     SC_LOGI(kTag, "No stored configuration: using factory defaults");
     return false;
   }
-  std::unique_ptr<char[]> buf(new (std::nothrow) char[len]);
-  if (!buf) {
-    prefs.end();
-    SC_LOGE(kTag, "Out of memory reading the configuration");
-    return false;
-  }
-  prefs.getBytes(kKey, buf.get(), len);
+  buf.reset(new (std::nothrow) char[len]);
+  const bool ok = buf && prefs.getBytes(kKey, buf.get(), len) == len;
   prefs.end();
+  if (!ok) {
+    SC_LOGE(kTag, "The stored configuration could not be read");
+    message = "The stored configuration could not be read; factory defaults are in use.";
+  }
+  return ok;
+}
 
+// The stored settings say themselves how every relay is wired (not filled in from
+// the defaults), and nobody marked that as a guess.
+static bool describesWiring(JsonObjectConst root) {
+  if (root["wiring_known"].is<bool>() && !root["wiring_known"].as<bool>()) return false;
+  JsonArrayConst list = root["shutters"].as<JsonArrayConst>();
+  if (list.size() < kShutterCount) return false;
+  for (uint8_t i = 0; i < kShutterCount; ++i) {
+    JsonObjectConst r = list[i]["relay"].as<JsonObjectConst>();
+    if (r["up_pin"].isNull() || r["down_pin"].isNull()) return false;
+    if (r["active_high"].isNull() && (r["up_active_high"].isNull() || r["down_active_high"].isNull())) return false;
+  }
+  return true;
+}
+
+bool ConfigStore::load(AppConfig& cfg) {
+  makeDefaultConfig(cfg);
+  lastLoadOk_ = false;
+  loadMessages_ = "";
+  // Below the settings: whatever happens to them, the wiring stays right.
+  wiringKnown_ = WiringStore::load(cfg);
+
+  std::unique_ptr<char[]> buf;
+  size_t len;
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, buf.get(), len);
-  if (err) {
-    SC_LOGE(kTag, "Stored configuration is corrupt (%s): using factory defaults", err.c_str());
-    loadMessages_ = "Stored configuration was corrupt; factory defaults are in use.";
+  bool readable = readStored(buf, len, loadMessages_);
+  if (readable) {
+    const DeserializationError err = deserializeJson(doc, buf.get(), len);
+    if (err) {
+      SC_LOGE(kTag, "Stored configuration is corrupt (%s): using factory defaults", err.c_str());
+      loadMessages_ = "Stored configuration was corrupt; factory defaults are in use.";
+      readable = false;
+    }
+  }
+  if (!readable) {
+    if (!wiringKnown_) SC_LOGE(kTag, "The wiring of the relays is not known: they stay off (serial: wiring)");
     return false;
   }
 
@@ -572,18 +598,37 @@ bool ConfigStore::load(AppConfig& cfg) {
   String errors, warnings;
   fromJson(doc.as<JsonObjectConst>(), loaded, errors);
   validate(loaded, errors, warnings);
+  const bool described = describesWiring(doc.as<JsonObjectConst>());
   if (errors.length() == 0) {
     cfg = loaded;
     lastLoadOk_ = true;
     loadMessages_ = warnings;
     if (warnings.length()) SC_LOGW(kTag, "Configuration warnings:\n%s", warnings.c_str());
+    if (described) {
+      wiringKnown_ = true;
+      WiringStore::save(cfg);  // also the first start after an update: the copy does not exist yet
+    }
+    if (!wiringKnown_) SC_LOGE(kTag, "The wiring of the relays is not known: they stay off (serial: wiring)");
     return true;
   }
 
-  // Keep the controller reachable: keep the network settings, reset the hardware part.
+  // Keep the controller reachable: keep the network settings, reset the hardware
+  // part. The wiring comes from its own copy, or from these settings when that
+  // part of them is complete and valid.
   SC_LOGE(kTag, "Stored configuration is invalid:\n%s", errors.c_str());
+  if (!wiringKnown_ && described) {
+    AppConfig wired = cfg;
+    WiringStore::copy(loaded, wired);
+    String e, w;
+    if (errors.indexOf(".relay.") < 0 && validate(wired, e, w)) {
+      cfg = wired;
+      wiringKnown_ = true;
+      WiringStore::save(cfg);
+    }
+  }
   AppConfig fallback = cfg;
   fallback.device = loaded.device;
+  fallback.device.resetPin = cfg.device.resetPin;
   fallback.wifi = loaded.wifi;
   fallback.mqtt = loaded.mqtt;
   String e2, w2;
@@ -592,14 +637,21 @@ bool ConfigStore::load(AppConfig& cfg) {
     SC_LOGW(kTag, "Using the stored network settings with factory hardware settings");
   }
   loadMessages_ = String("Stored configuration was invalid, hardware settings were reset:\n") + errors;
+  if (!wiringKnown_) SC_LOGE(kTag, "The wiring of the relays is not known: they stay off (serial: wiring)");
   return false;
 }
 
-bool ConfigStore::save(const AppConfig& cfg) {
+bool ConfigStore::saveJson(const AppConfig& cfg) {
   JsonDocument doc;
   toJson(cfg, doc.to<JsonObject>(), false);
+  doc["wiring_known"] = wiringKnown_;
   String text;
   serializeJson(doc, text);
+  // Out of memory leaves parts out: never store that over good settings.
+  if (doc.overflowed() || text.length() < 2 || text.length() != measureJson(doc)) {
+    SC_LOGE(kTag, "Out of memory: the configuration was not saved");
+    return false;
+  }
 
   Preferences prefs;
   if (!prefs.begin(kNamespace, false)) {
@@ -612,9 +664,24 @@ bool ConfigStore::save(const AppConfig& cfg) {
     SC_LOGE(kTag, "Saving the configuration failed");
     return false;
   }
-  ++revision_;
   SC_LOGI(kTag, "Configuration saved (%u bytes)", static_cast<unsigned>(text.length()));
   return true;
+}
+
+bool ConfigStore::save(const AppConfig& cfg) {
+  if (!saveJson(cfg)) return false;
+  // Second: after a power cut in between, the next start repairs the copy.
+  if (wiringKnown_) WiringStore::save(cfg);
+  ++revision_;
+  return true;
+}
+
+bool ConfigStore::confirmWiring(const AppConfig& cfg) {
+  const bool before = wiringKnown_;
+  wiringKnown_ = true;
+  if (save(cfg)) return true;
+  wiringKnown_ = before;
+  return false;
 }
 
 void ConfigStore::erase() {
@@ -623,7 +690,7 @@ void ConfigStore::erase() {
     prefs.clear();
     prefs.end();
   }
-  SC_LOGW(kTag, "Stored configuration erased");
+  SC_LOGW(kTag, "Stored configuration erased (pins and relay polarity are kept)");
 }
 
 void ConfigStore::copyLiveSettings(const AppConfig& from, AppConfig& to) {
@@ -672,7 +739,13 @@ bool ConfigStore::applyPatch(AppConfig& cfg, JsonVariantConst patch, String& err
   fromJson(doc.as<JsonObjectConst>(), next, errors);
   if (errors.length()) return false;
   if (!validate(next, errors, warnings)) return false;
-  if (!save(next)) {
+  if (doc.overflowed()) {
+    addLine(errors, "out of memory");
+    return false;
+  }
+  // A patch with the pins and polarity of every relay says how the board is wired.
+  const bool saved = !wiringKnown_ && describesWiring(patch.as<JsonObjectConst>()) ? confirmWiring(next) : save(next);
+  if (!saved) {
     addLine(errors, "could not write the configuration to flash");
     return false;
   }

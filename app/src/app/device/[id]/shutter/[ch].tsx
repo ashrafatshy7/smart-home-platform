@@ -31,6 +31,7 @@ export default function ShutterControl() {
   const [drag, setDrag] = useState<number | null>(null);
   const lastHaptic = useRef(-1);
   const canPosition = !!device?.capabilities.includes('position');
+  const known = channel?.positionKnown !== false;
 
   const send = (action: ShutterAction, position?: number) => {
     if (!online) return haptic.warning();
@@ -71,9 +72,9 @@ export default function ShutterControl() {
     <Screen>
       <Stack.Screen options={{ title: channel.name }} />
       <View style={{ alignItems: 'center', gap: space.xs }}>
-        <Text variant="display">{canPosition ? `${Math.round(shown)}%` : label(channel)}</Text>
+        <Text variant="display">{canPosition && (known || drag !== null) ? `${Math.round(shown)}%` : label(channel)}</Text>
         <Text variant="body" color={channel.motion === 'idle' ? c.textMuted : c.accent}>
-          {drag !== null ? t('device.setPosition', { p: drag }) : canPosition ? `${label(channel)} · ${t('common.estimated')}` : device.name}
+          {drag !== null ? t('device.setPosition', { p: drag }) : !canPosition ? device.name : known ? `${label(channel)} · ${t('common.estimated')}` : t('device.positionUnknown')}
         </Text>
       </View>
 
@@ -117,8 +118,8 @@ export default function ShutterControl() {
                 haptic.tap();
                 send('position', p);
               }}
-              style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: Math.round(live) === p ? c.accent : c.surfaceAlt }}>
-              <Text variant="caption" color={Math.round(live) === p ? c.onAccent : c.text}>
+              style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.pill, backgroundColor: known && Math.round(live) === p ? c.accent : c.surfaceAlt }}>
+              <Text variant="caption" color={known && Math.round(live) === p ? c.onAccent : c.text}>
                 {p}%
               </Text>
             </Pressable>
@@ -126,7 +127,7 @@ export default function ShutterControl() {
         </View>
       ) : null}
       <View style={{ marginTop: space.xl, gap: space.sm }}>
-        {canPosition ? <Notice text={t('device.positionNote')} /> : null}
+        {canPosition ? <Notice text={t(known ? 'device.positionNote' : 'device.positionUnknownNote')} /> : null}
         {!online ? <Notice text={t('device.offlineBody')} /> : null}
       </View>
     </Screen>

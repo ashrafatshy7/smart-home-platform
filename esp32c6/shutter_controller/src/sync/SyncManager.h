@@ -55,6 +55,8 @@ class SyncManager {
   void serve(Link& l, bool moving, uint32_t nowMs);
   bool publishState(Link& l);
   void saveBoot();
+  bool bootSaved_ = true;
+  uint32_t bootRetryAtMs_ = 0;
   uint32_t namesHash() const;
 
   const AppConfig* cfg_ = nullptr;

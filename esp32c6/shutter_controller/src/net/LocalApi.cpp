@@ -650,6 +650,7 @@ void LocalApi::buildState(JsonObject out) {
     c["motion"] = motionName(sh.motion());
     c["position"] = sh.positionPercent();
     c["estimated"] = true;
+    c["positionKnown"] = sh.positionKnown();
     if (sh.hasTarget()) c["target"] = static_cast<int>(sh.target() + 0.5f);
   }
 }
@@ -672,6 +673,8 @@ uint32_t LocalApi::stateSignature() const {
 }
 
 void LocalApi::loop(uint32_t nowMs) {
+  // Forget an expired lock: 25 days later the comparison would call it active again.
+  if (lockedUntilMs_ && timeReached(nowMs, lockedUntilMs_)) lockedUntilMs_ = 0;
   for (Session& s : sessions_) {
     // Unauthenticated connections get a short time to finish the handshake.
     const bool stale = (s.phase == Phase::New || s.phase == Phase::Challenged) &&

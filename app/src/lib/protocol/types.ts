@@ -25,6 +25,7 @@ export type ChannelState = {
   motion: Motion;
   position: number; // 0 closed .. 100 open (estimated from travel times)
   estimated: boolean;
+  positionKnown: boolean; // false until the first full run after a power cut (firmware 3.3)
   target?: number;
 };
 
@@ -93,6 +94,7 @@ export function parseChannel(v: unknown): ChannelState | null {
     motion,
     position: num(v.position, 0, 100),
     estimated: v.estimated !== false,
+    positionKnown: v.positionKnown !== false,
     target: typeof v.target === 'number' ? num(v.target, 0, 100) : undefined,
   };
 }

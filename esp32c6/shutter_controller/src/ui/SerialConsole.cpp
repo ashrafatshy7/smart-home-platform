@@ -53,12 +53,13 @@ void SerialConsole::help() {
       "  learn <n> <up|stop|down>          learn a remote button; 'learn cancel'\n"
       "  status | rf | log                 show state, the receiver and its codes, recent log\n"
       "  pins                              relay / button / receiver pins: set level vs. real level\n"
+      "  wiring [confirm]                  relay pins and polarity; 'confirm' when they are right\n"
       "  config                            print the configuration (JSON)\n"
-      "  set <json>                        merge JSON into the configuration, then restart\n"
+      "  set <json>                        merge JSON into the configuration\n"
       "                                    e.g. set {\"shutters\":[{\"travel_up_s\":24.5}]}\n"
-      "  wifi <ssid> [password]            set the Wi-Fi network, then restart\n"
+      "  wifi <ssid> [password]            set the Wi-Fi network\n"
 #if SC_HOME_ASSISTANT
-      "  mqtt <host> [port] [user] [pass]  set the Home Assistant broker, then restart\n"
+      "  mqtt <host> [port] [user] [pass]  set the Home Assistant broker\n"
 #endif
       "  cloud                             server, account and the line for the factory list\n"
 #if !SC_PRODUCTION
@@ -77,8 +78,9 @@ bool SerialConsole::parseShutter(const char* arg, uint8_t& index) {
     index = kAllShutters;
     return true;
   }
-  const int n = atoi(arg);
-  if (n < 1 || n > ctx_.shutters->count()) {
+  char* end = nullptr;
+  const long n = strtol(arg, &end, 10);
+  if (*end || n < 1 || n > ctx_.shutters->count()) {
     io_->printf("No shutter %s (1..%u)\n", arg, ctx_.shutters->count());
     return false;
   }
@@ -104,8 +106,10 @@ void SerialConsole::status() {
                 static_cast<unsigned long long>(ctx_.sync->revision()));
   for (uint8_t i = 0; i < ctx_.shutters->count(); ++i) {
     const Shutter& s = ctx_.shutters->shutter(i);
-    io_->printf("  %u %-20s %-8s %5.1f %%  (up %.1f s, down %.1f s)\n", i + 1, s.config().name, s.stateName(),
-                s.position(), s.config().travelUpMs / 1000.0f, s.config().travelDownMs / 1000.0f);
+    char pos[16] = "unknown";
+    if (s.positionKnown()) snprintf(pos, sizeof(pos), "%.1f %%", s.position());
+    io_->printf("  %u %-20s %-8s %7s  (up %.1f s, down %.1f s)\n", i + 1, s.config().name, s.stateName(), pos,
+                s.config().travelUpMs / 1000.0f, s.config().travelDownMs / 1000.0f);
   }
   const ShutterController::LearnStatus& l = ctx_.shutters->learnStatus();
   if (l.message[0]) io_->printf("Learn: %s\n", l.message);
@@ -146,6 +150,29 @@ void SerialConsole::pins() {
   }
   if (ctx_.cfg->rf.rxPin != kNoPin)
     io_->printf("  RF receiver DATA      GPIO %2d  reads %s\n", ctx_.cfg->rf.rxPin, level(ctx_.cfg->rf.rxPin));
+}
+
+void SerialConsole::wiring(const char* arg) {
+  const bool known = ctx_.store->wiringKnown();
+  if (arg && !strcasecmp(arg, "confirm")) {
+    if (known) {
+      io_->println("Already confirmed.");
+    } else if (ctx_.store->confirmWiring(*ctx_.cfg)) {
+      io_->println("Confirmed, restarting.");
+      System::scheduleRestart(500, "wiring confirmed");
+    } else {
+      io_->println("Could not be saved.");
+    }
+    return;
+  }
+  for (uint8_t i = 0; i < kShutterCount; ++i) {
+    const RelayConfig& r = ctx_.cfg->shutters[i].relay;
+    io_->printf("  %u UP relay GPIO %d, on = %s | DOWN relay GPIO %d, on = %s\n", i + 1, r.upPin,
+                r.upActiveHigh ? "HIGH" : "LOW", r.downPin, r.downActiveHigh ? "HIGH" : "LOW");
+  }
+  io_->println(known ? "Confirmed: the relays are in use."
+                     : "NOT confirmed: the relays are not driven. Compare with the relay modules, correct with 'set', then "
+                       "type 'wiring confirm'.");
 }
 
 void SerialConsole::rf() {
@@ -244,15 +271,13 @@ void SerialConsole::applyPatch(const char* json) {
     io_->printf("Invalid JSON: %s\n", err.c_str());
     return;
   }
-  String errors, warnings;
-  const bool ok = ctx_.store->applyPatch(*ctx_.cfg, patch.as<JsonVariantConst>(), errors, warnings);
-  if (warnings.length()) io_->printf("Warnings:\n%s\n", warnings.c_str());
-  if (!ok) {
+  String errors;
+  bool restarting = false;
+  if (!ctx_.applyPatch(patch.as<JsonVariantConst>(), errors, restarting)) {
     io_->printf("Not saved:\n%s\n", errors.c_str());
     return;
   }
-  io_->println("Saved.");
-  System::scheduleRestart(500, "configuration changed (serial)");
+  io_->println(restarting ? "Saved, restarting." : "Saved and applied.");
 }
 
 void SerialConsole::execute(char* line) {
@@ -267,13 +292,13 @@ void SerialConsole::execute(char* line) {
     help();
   } else if ((!strcasecmp(cmd, "open") || !strcasecmp(cmd, "close") || !strcasecmp(cmd, "stop")) &&
              parseAction(cmd, action)) {
-    if (parseShutter(next(), index)) ctx_.shutters->command(index, action, 0, CommandSource::Serial);
+    if (parseShutter(next(), index) && !ctx_.shutters->command(index, action, 0, CommandSource::Serial))
+      io_->println("Not done (see the log; 'wiring' and 'status' may help)");
   } else if (!strcasecmp(cmd, "pos") || !strcasecmp(cmd, "calibrate")) {
     const bool calibrate = !strcasecmp(cmd, "calibrate");
     if (!parseShutter(next(), index)) return;
-    const char* p = next();
-    const float pos = p ? atof(p) : -1.0f;
-    if (!p || pos < 0.0f || pos > 100.0f) {
+    float pos;
+    if (!parsePercent(next(), pos) || next()) {
       io_->println("Position must be 0..100");
     } else if (calibrate) {
       if (index == kAllShutters) {
@@ -306,6 +331,8 @@ void SerialConsole::execute(char* line) {
     clients(next());
   } else if (!strcasecmp(cmd, "pins")) {
     pins();
+  } else if (!strcasecmp(cmd, "wiring")) {
+    wiring(next());
   } else if (!strcasecmp(cmd, "status")) {
     status();
   } else if (!strcasecmp(cmd, "rf")) {

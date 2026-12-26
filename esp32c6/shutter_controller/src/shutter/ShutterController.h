@@ -2,6 +2,13 @@
 // Owns the shutters and their relays, routes commands from every source,
 // maps remote codes to shutters, runs the "learn a remote button" procedure and
 // keeps the positions in flash across restarts.
+//
+// Every source (buttons, remote, app, cloud, Home Assistant, serial) goes through
+// command(), so the rules hold for all of them:
+//  * STOP always works. While a STOP button is held (or UP and DOWN together), that
+//    shutter does not start, whoever asks.
+//  * The saved position is removed when a movement starts and written after it. After a
+//    power cut in between there is none: the position is unknown (see Shutter.h).
 
 #include <Arduino.h>
 #include <Preferences.h>
@@ -34,6 +41,14 @@ class ShutterController : public RfCodeListener {
   bool command(uint8_t index, ShutterAction action, float position, CommandSource source,
                uint8_t except = kAllShutters);
   void calibrate(uint8_t index, float position);
+  // The shutter's own buttons keep it from moving (STOP held, or UP + DOWN).
+  void setHeld(uint8_t index, bool held);
+  // Counts every STOP of this shutter, whatever its source.
+  uint32_t stopCount(uint8_t index) const { return index < kShutterCount ? stops_[index] : 0; }
+  // Before a restart or a firmware upload: stops everything, saves the positions
+  // and accepts no movement until release().
+  void halt(const char* why);
+  void release() { halted_ = false; }
   // Where the last accepted command for this shutter came from (for the state sync).
   CommandSource lastSource(uint8_t index) const { return index < kShutterCount ? lastSource_[index] : CommandSource::Internal; }
 
@@ -49,16 +64,18 @@ class ShutterController : public RfCodeListener {
   // Applies changed travel times and relay timing (other settings are read live).
   void applyTiming();
 
-  void persistAll();
   void erasePositions();
 
  private:
   enum class LearnStage : uint8_t { Idle, WaitPress, WaitRelease };
 
   void learnCode(uint64_t code, uint32_t nowMs);
-  void storeLearned(int16_t release);
-  void finishLearn(const char* message, bool save);
-  void persist(uint8_t i, bool force);
+  bool storeLearned(int16_t release);
+  bool stopByRemote(uint32_t id, uint16_t channel, int16_t cmd);
+  bool isStopCode(uint32_t id, uint16_t channel, uint8_t command) const;
+  void finishLearn(const char* message);
+  void forgetSaved(uint8_t i);
+  void persist(uint8_t i);
   void setLearnMessage(const char* message);
   uint32_t relayMaxOnMs(const ShutterConfig& sc) const;
 
@@ -67,7 +84,11 @@ class ShutterController : public RfCodeListener {
   Shutter shutters_[kShutterCount];
   RelayMotorDriver relays_[kShutterCount];
   bool relaysOk_[kShutterCount] = {};
-  float saved_[kShutterCount] = {};
+  bool unsaved_[kShutterCount] = {};  // the flash holds no position: write it after the movement
+  uint32_t saveRetryAtMs_[kShutterCount] = {};
+  bool held_[kShutterCount] = {};
+  uint32_t stops_[kShutterCount] = {};
+  bool halted_ = false;
   CommandSource lastSource_[kShutterCount] = {};
   Preferences prefs_;
   bool prefsOk_ = false;

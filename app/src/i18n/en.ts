@@ -113,6 +113,8 @@ const en = {
     unauthorizedBody: 'The device no longer knows this phone (it was reset or this phone was removed). Remove it and add it again.',
     offlineBody: 'The device is not reachable. It works with its own buttons and remote meanwhile.',
     position: 'Position', positionNote: 'Estimated from the travel time; there is no position sensor.',
+    positionUnknown: 'position unknown',
+    positionUnknownNote: 'The position is not known, for example after a power cut. Open or close fully once. For a position in between, the shutter first goes all the way up.',
     opening: 'Opening', closing: 'Closing', openState: 'Open', closedState: 'Closed', stopped: 'Stopped',
     setPosition: 'Move to {{p}}%', cloud: 'Account', cloudOff: 'Not added',
     remoteBody: 'Controlled over the internet. Names, travel times and other device settings are changed at home.',

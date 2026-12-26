@@ -59,7 +59,7 @@ static void testOpenWithOverrun() {
   FakeDriver d;
   Shutter s;
   uint32_t now = 1000;
-  s.begin(0, &cfg, &d, 0, now);
+  s.begin(0, &cfg, &d, 0, true, now);
   s.command(ShutterAction::Open, 0, now);
   CHECK(d.last == MotorCommand::Up);
   CHECK(strcmp(s.stateName(), "opening") == 0);
@@ -80,7 +80,7 @@ static void testSetPositionDown() {
   FakeDriver d;
   Shutter s;
   uint32_t now = 1000;
-  s.begin(0, &cfg, &d, 100, now);
+  s.begin(0, &cfg, &d, 100, true, now);
   s.command(ShutterAction::SetPosition, 30, now);
   CHECK(d.last == MotorCommand::Down);
   run(s, now, 6900);  // 70 % of 10 s = 7 s
@@ -98,7 +98,7 @@ static void testLatencyCompensation() {
   d.latency = 500;
   Shutter s;
   uint32_t now = 1000;
-  s.begin(0, &cfg, &d, 0, now);
+  s.begin(0, &cfg, &d, 0, true, now);
   s.command(ShutterAction::SetPosition, 50, now);
   run(s, now, 400);
   CHECK(near(s.position(), 0, 0.01f));  // motor not running yet
@@ -116,7 +116,7 @@ static void testReverseThenStop() {
   FakeDriver d;
   Shutter s;
   uint32_t now = 1000;
-  s.begin(0, &cfg, &d, 50, now);
+  s.begin(0, &cfg, &d, 50, true, now);
   s.command(ShutterAction::Open, 0, now);
   run(s, now, 2000);  // +10 %
   CHECK(near(s.position(), 60));
@@ -139,7 +139,7 @@ static void testNoRelayAtEnds() {
   Shutter s;
   uint32_t now = 1000;
 
-  s.begin(0, &cfg, &d, 100, now);
+  s.begin(0, &cfg, &d, 100, true, now);
   CHECK(!s.command(ShutterAction::Open, 0, now));
   CHECK(!s.command(ShutterAction::SetPosition, 100, now));
   CHECK(!s.command(ShutterAction::SetPosition, 99.8f, now));
@@ -164,7 +164,7 @@ static void testEndCommandWhileMoving() {
   FakeDriver d;
   Shutter s;
   uint32_t now = 1000;
-  s.begin(0, &cfg, &d, 100, now);
+  s.begin(0, &cfg, &d, 100, true, now);
   s.command(ShutterAction::Close, 0, now);  // position still ~100 at this instant
   CHECK(s.command(ShutterAction::Open, 0, now));
   CHECK(d.last == MotorCommand::Up);

@@ -11,6 +11,7 @@ namespace {
 constexpr const char* kTag = "sync";
 constexpr const char* kNamespace = "sc_sys";
 constexpr const char* kBootKey = "boot";
+constexpr uint32_t kBootRetryMs = 60000;
 
 const char* motionName(ChannelMotion m) {
   return m == ChannelMotion::Opening ? "opening" : m == ChannelMotion::Closing ? "closing" : "idle";
@@ -27,12 +28,12 @@ void SyncManager::begin(const AppConfig& cfg, DeviceModel& model, const char* de
   Preferences prefs;
   if (prefs.begin(kNamespace, false)) {
     boot = prefs.getUInt(kBootKey, 0) + 1;
-    prefs.putUInt(kBootKey, boot);
     prefs.end();
   } else {
     SC_LOGE(kTag, "Cannot open NVS: state revisions restart at 0");
   }
   rev_.begin(boot);
+  saveBoot();
   rev_.bump();
   const uint8_t n = model.channelCount() < kMaxChannels ? model.channelCount() : kMaxChannels;
   for (uint8_t i = 0; i < n; ++i) {
@@ -57,9 +58,13 @@ uint32_t SyncManager::namesHash() const {
 
 void SyncManager::saveBoot() {
   Preferences prefs;
-  if (!prefs.begin(kNamespace, false)) return;
-  prefs.putUInt(kBootKey, rev_.boot());
+  bootSaved_ = prefs.begin(kNamespace, false) && prefs.putUInt(kBootKey, rev_.boot()) == sizeof(uint32_t);
   prefs.end();
+  if (bootSaved_) return;
+  // Without it the next start would count from the same number, and the server
+  // would take its new states for old ones.
+  SC_LOGE(kTag, "Saving the boot counter failed, trying again in a minute");
+  bootRetryAtMs_ = millis() + kBootRetryMs;
 }
 
 void SyncManager::addLink(MqttService& mqtt, const char* baseTopic) {
@@ -81,6 +86,7 @@ CloudSync SyncManager::cloudSync() const {
 }
 
 void SyncManager::loop(uint32_t nowMs) {
+  if (!bootSaved_ && timeReached(nowMs, bootRetryAtMs_)) saveBoot();
   // Every visible channel change is one new revision.
   bool moving = false;
   const uint32_t names = namesHash();
@@ -143,6 +149,7 @@ bool SyncManager::publishState(Link& l) {
       c["state"] = st.stateName;
       c["position"] = static_cast<int>(st.position + 0.5f);
       c["estimated"] = st.positionEstimated;
+      c["positionKnown"] = st.positionKnown;
       c["motion"] = motionName(st.motion);
       if (st.hasTarget) c["target"] = static_cast<int>(st.target + 0.5f);
     } else {

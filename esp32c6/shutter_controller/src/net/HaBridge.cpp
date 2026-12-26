@@ -394,10 +394,14 @@ bool HaBridge::publishShutter(uint8_t i) {
   char value[8];
   snprintf(suffix, sizeof(suffix), "shutter%u/state", i + 1);
   topic(t, sizeof(t), suffix);
-  bool ok = mqtt_->publish(t, s.stateName(), true, 1);
+  // "None" is Home Assistant's word for an unknown state. An empty position removes
+  // the old one from the broker; Home Assistant ignores the message itself.
+  const bool unknown = !s.positionKnown();
+  bool ok = mqtt_->publish(t, unknown && s.motion() == Shutter::Motion::Idle ? "None" : s.stateName(), true, 1);
   snprintf(suffix, sizeof(suffix), "shutter%u/position", i + 1);
   topic(t, sizeof(t), suffix);
-  snprintf(value, sizeof(value), "%u", s.positionPercent());
+  if (unknown) value[0] = '\0';
+  else snprintf(value, sizeof(value), "%u", s.positionPercent());
   ok &= mqtt_->publish(t, value, true, 1);
   if (ok) published_[i] = s.revision();
   return ok;
@@ -510,26 +514,32 @@ void HaBridge::handle(const MqttService::Message& m) {
   }
   const uint8_t index = static_cast<uint8_t>(n - 1);
   const char* what = rest + consumed;
+  auto move = [&](ShutterAction a, float position) {
+    if (expired(a, m.atMs, millis())) SC_LOGW(kTag, "Shutter %u: ignored an old command", index + 1);
+    else shutters_->command(index, a, position, CommandSource::Mqtt);
+  };
 
   if (!strcmp(what, "set") && m.payload[0] == '{') {
-    handleJsonCommand(index, m.payload);
+    handleJsonCommand(index, m);
   } else if (!strcmp(what, "set")) {
     ShutterAction a;
-    if (parseAction(m.payload, a)) shutters_->command(index, a, 0, CommandSource::Mqtt);
+    if (parseAction(m.payload, a)) move(a, 0);
     else SC_LOGW(kTag, "Bad payload \"%s\" on %s", m.payload, m.topic);
   } else if (!strcmp(what, "set_position")) {
-    char* end = nullptr;
-    const float p = strtof(m.payload, &end);
-    if (end != m.payload && p >= 0.0f && p <= 100.0f)
-      shutters_->command(index, ShutterAction::SetPosition, p, CommandSource::Mqtt);
+    float p;
+    if (parsePercent(m.payload, p)) move(ShutterAction::SetPosition, p);
     else SC_LOGW(kTag, "Bad position \"%s\"", m.payload);
   }
 }
 
-void HaBridge::handleJsonCommand(uint8_t index, const char* payload) {
+void HaBridge::handleJsonCommand(uint8_t index, const MqttService::Message& m) {
   JsonCommand c;
-  if (!parseJsonCommand(payload, c)) {
+  if (!parseJsonCommand(m.payload, c)) {
     SC_LOGW(kTag, "Bad JSON command for shutter %u", index + 1);
+    return;
+  }
+  if (expired(c.action, m.atMs, millis())) {
+    SC_LOGW(kTag, "Shutter %u: ignored an old command", index + 1);
     return;
   }
   if (duplicate_ && duplicate_(c.id, millis())) {

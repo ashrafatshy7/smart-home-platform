@@ -59,7 +59,11 @@ class ProvisioningPort {
   virtual void stopSmartConfig() = 0;
   virtual bool startSoftAp() = 0;
   virtual void stopSoftAp() = 0;
-  virtual bool commitPending() = 0;      // save the verified new network
+  virtual bool closing() const = 0;      // AP mode is still shutting down: no mode can start yet
+  virtual bool linked() const = 0;       // the station has a network and an address now
+  // Use the verified new network from now on and save it. False: in use, but not
+  // saved; called again later.
+  virtual bool commitPending() = 0;
   virtual void discardPending() = 0;     // forget a received, unverified network
   virtual uint32_t random32() = 0;       // backoff jitter
 };
@@ -77,6 +81,8 @@ class ProvisioningFsm {
     uint32_t ackWaitMs = 4000;           // SmartConfig: wait this long for the ESPTouch ack
     uint32_t softApLingerMs = 5000;      // SoftAP: keep the AP up so the app reads the result
     uint32_t errorRecoveryMs = 10000;
+    uint32_t linkLostMs = 10000;         // "connected" without a link this long: reconnect
+    uint32_t saveRetryMs = 60000;        // the new network could not be saved: try again
     bool fallbackToSoftAp = true;
     bool softApWhenUnconfigured = true;
   };
@@ -127,6 +133,9 @@ class ProvisioningFsm {
  private:
   void setState(ProvState s, uint32_t nowMs);
   void setPhase(Phase p);
+  bool startLater(ProvMode mode, uint32_t nowMs);
+  void linkLost(uint32_t nowMs);
+  void commit(uint32_t nowMs);
   void enterSmartConfig(uint32_t nowMs);
   void enterSoftAp(uint32_t nowMs);
   void stopProvisioningServices();
@@ -146,6 +155,12 @@ class ProvisioningFsm {
   bool extended_ = false;
   bool smartConfigRunning_ = false;
   bool softApRunning_ = false;
+  bool startWaiting_ = false;  // waitingMode_ starts when AP mode has closed
+  ProvMode waitingMode_ = ProvMode::SmartConfig;
+  bool unlinked_ = false;      // connected according to the events, but there is no link
+  uint32_t unlinkedSinceMs_ = 0;
+  bool unsaved_ = false;       // the network in use is not in the flash yet
+  uint32_t saveAtMs_ = 0;
 
   uint8_t attempt_ = 0;
   bool attemptRunning_ = false;

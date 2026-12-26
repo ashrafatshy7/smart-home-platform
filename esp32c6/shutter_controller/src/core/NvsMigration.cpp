@@ -96,16 +96,22 @@ void NvsMigration::run() {
     return;
   }
   esp_err_t err = nvs_flash_init_partition_ptr(legacy);
+  if (err != ESP_OK && err != ESP_ERR_NVS_NO_FREE_PAGES && err != ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    // The flash or the memory failed, which says nothing about the data.
+    SC_LOGE(kTag, "The firmware 2.x data cannot be read (%s); trying again on the next start", esp_err_to_name(err));
+    return;
+  }
   if (err != ESP_OK) {
-    // Empty (new device) or not NVS data: nothing to move.
+    // Not NVS data: nothing to move.
     SC_LOGI(kTag, "No data from firmware 2.x to move (%s)", esp_err_to_name(err));
     markMigrated();
     return;
   }
 
-  unsigned copied = 0, failed = 0;
+  unsigned copied = 0, failed = 0, kept = 0;
   nvs_iterator_t it = nullptr;
-  for (esp_err_t r = nvs_entry_find(kLegacyLabel, nullptr, NVS_TYPE_ANY, &it); r == ESP_OK; r = nvs_entry_next(&it)) {
+  esp_err_t r = nvs_entry_find(kLegacyLabel, nullptr, NVS_TYPE_ANY, &it);
+  for (; r == ESP_OK; r = nvs_entry_next(&it)) {
     nvs_entry_info_t info;
     nvs_entry_info(it, &info);
     // The Wi-Fi driver's own records: the network lives in our settings.
@@ -120,12 +126,16 @@ void NvsMigration::run() {
       ++failed;
       continue;
     }
-    if (copyEntry(src, dst, info) && nvs_commit(dst) == ESP_OK) ++copied;
+    // After a start that failed half-way: what is here already may be newer.
+    nvs_type_t type;
+    if (nvs_find_key(dst, info.key, &type) == ESP_OK) ++kept;
+    else if ((copyEntry(src, dst, info) || copyEntry(src, dst, info)) && nvs_commit(dst) == ESP_OK) ++copied;
     else ++failed;
     nvs_close(dst);
     nvs_close(src);
   }
   nvs_release_iterator(it);
+  if (r != ESP_ERR_NVS_NOT_FOUND) ++failed;  // the list ended with an error, not at its end
   nvs_flash_deinit_partition(kLegacyLabel);
 
   if (failed) {
@@ -135,6 +145,10 @@ void NvsMigration::run() {
   }
   if (!markMigrated()) {
     SC_LOGE(kTag, "Moving the 2.x data: could not write the marker");
+    return;
+  }
+  if (kept) {
+    SC_LOGW(kTag, "Moved %u entries from firmware 2.x, %u were there already; the old area is kept", copied, kept);
     return;
   }
   // The data is safe in the new partition: erase the old copy (it held the setup code and the Wi-Fi password).

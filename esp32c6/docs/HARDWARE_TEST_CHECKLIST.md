@@ -15,6 +15,8 @@
 | 3.1: firmware compiles (8 MB flash, custom partitions) | `arduino-cli compile … FlashSize=8M,PartitionScheme=custom` | builds, 1.60 MB (41 % of a 3.75 MB slot), 69 KB static RAM |
 | 3.0: backoff + jitter, duplicate ids, state revision, cloud sync status | `test/sync_test.cpp` | pass |
 | 3.2: joining an account, answers of the server, JSON commands | `test/cloud_test.cpp` | pass |
+| 3.3: buttons, controller, position model and relay driver together on a simulated board (power cut, weeks of idling, blocked main loop, restart, factory reset, STOP held, learning, 200,000 random steps) | `test/board_test.cpp` | pass |
+| 3.3: moving the 2.x data with storage errors at every point | `test/migration_test.cpp` | pass |
 
 Everything below needs the board, the relays (motors optional at first), and phones.
 Record the phone models and OS versions. Use a 2.4 GHz network.
@@ -26,6 +28,19 @@ Record the phone models and OS versions. Use a 2.4 GHz network.
 - [ ] Hold both STOP buttons: both shutters stop **immediately** at press, before any timing starts.
 - [ ] During EZ mode and AP mode, no relay switches unless a button, remote or app command asks for it.
 - [ ] Power-cycle during a movement: after boot no relay is on.
+
+New in 3.3, **motors disconnected**, watching the relay LEDs or a meter:
+- [ ] First start after the update: `wiring` says "Confirmed" and shows the real polarity of every relay.
+- [ ] `restart` during a movement: both relays off before the restart, and none clicks during the start.
+- [ ] Upload over Wi-Fi during a movement: the relay goes off before the upload starts. Cancel an upload: the buttons work again.
+- [ ] Factory reset (BOOT 10 s): `wiring` still shows the same polarity, and no relay is on.
+- [ ] Power cut during a movement: `status` says "unknown"; *Close* runs the full time; afterwards the position is known.
+- [ ] 50 % while unknown: fully up, a pause, then down to about 50 %.
+- [ ] STOP held: app, remote and Home Assistant cannot move that shutter; the other one can.
+- [ ] UP + DOWN together: stops, and nothing starts until both are released.
+- [ ] Serial monitor connected but not reading (suspend it): the buttons still react at once.
+- [ ] While the cloud connects (the first 10 s after a start, and after the router was off): the buttons react at once, and `log` has no "main loop was blocked / waited" line.
+- [ ] Type in the serial monitor while the controller starts: afterwards the console still answers.
 
 ## 2. STOP gesture (with a stopwatch; watch the LED)
 

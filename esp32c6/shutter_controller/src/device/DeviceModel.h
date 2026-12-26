@@ -30,6 +30,7 @@ struct ChannelState {
   // Cover
   float position;          // 0 = closed .. 100 = open
   bool positionEstimated;  // true when computed from travel times, not measured
+  bool positionKnown;      // false: `position` is only a placeholder (power cut while moving, new board)
   ChannelMotion motion;
   bool hasTarget;
   float target;            // where a running move ends (only when hasTarget)

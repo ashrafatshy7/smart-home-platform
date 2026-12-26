@@ -25,6 +25,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
+#include <functional>
+
 #include "../config/Config.h"
 #include "ProvisioningFsm.h"
 
@@ -40,6 +42,12 @@ class WifiService : public ProvisioningPort {
   static void startRadio(const char* hostname);
   void loop(uint32_t nowMs);
   void applySettings();  // provisioning / timing settings changed
+  // Firmware upload over the network: `start` before anything is written, `failed`
+  // when it did not work (after a good one the controller restarts).
+  void setUpdateHooks(std::function<void()> start, std::function<void()> failed) {
+    updateStart_ = std::move(start);
+    updateFailed_ = std::move(failed);
+  }
 
   // Requests from the gesture, the app, Home Assistant or the serial console.
   void requestProvisioning(ProvMode mode) { fsm_.request(mode, millis()); }
@@ -76,6 +84,8 @@ class WifiService : public ProvisioningPort {
   void stopSmartConfig() override;
   bool startSoftAp() override;
   void stopSoftAp() override;
+  bool closing() const override { return stopping_; }
+  bool linked() const override { return connected(); }
   bool commitPending() override;
   void discardPending() override;
   uint32_t random32() override;
@@ -106,7 +116,6 @@ class WifiService : public ProvisioningPort {
   void push(const Event& e);
   void handle(const Event& e, uint32_t nowMs);
   void startServices();
-  void waitForStop();
   bool listenForApp();  // EZ mode: leaves the network and starts SmartConfig
   void releaseProvEndpoints();
   ProvisioningFsm::Settings fsmSettings() const;
@@ -132,6 +141,9 @@ class WifiService : public ProvisioningPort {
   bool servicesStarted_ = false;
   char provSession_[33] = {};
 
+  std::function<void()> updateStart_, updateFailed_;
+
+  bool unsavedNetwork_ = false;  // in use (config in RAM), but writing it to flash failed
   bool manualTry_ = false;  // a setup-page attempt is running
   bool pendingValid_ = false;
   char pendingSsid_[33] = {};

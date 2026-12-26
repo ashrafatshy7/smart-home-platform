@@ -1,5 +1,7 @@
 #include "Types.h"
 
+#include <stdlib.h>
+#include <string.h>
 #include <strings.h>
 
 namespace sc {
@@ -43,6 +45,15 @@ bool parseAction(const char* s, ShutterAction& out) {
   if (!strcasecmp(s, "close") || !strcasecmp(s, "down")) { out = ShutterAction::Close; return true; }
   if (!strcasecmp(s, "stop")) { out = ShutterAction::Stop; return true; }
   return false;
+}
+
+bool parsePercent(const char* s, float& out) {
+  if (!s || !*s || strspn(s, "0123456789.") != strlen(s)) return false;
+  char* end = nullptr;
+  const float v = strtof(s, &end);
+  if (end == s || *end || !(v >= 0.0f && v <= 100.0f)) return false;
+  out = v;
+  return true;
 }
 
 bool parseMotorCommand(const char* s, MotorCommand& out) {

@@ -2,7 +2,9 @@
 // Physical push buttons (to GND, internal pull-up): UP / STOP / DOWN per shutter,
 // debounced in software. The action runs on the press edge (no delay); holding a
 // button for long_press_ms also applies it to every other shutter when enabled.
-// STOP has priority: UP / DOWN of a shutter are ignored while its STOP is held.
+// STOP has priority: while it is held its shutter does not move, whoever asks (the
+// controller blocks every source). UP and DOWN together also stop the shutter,
+// until both are released. Any STOP ends a long press that is still counting.
 //
 // Both STOP buttons together (shutter 1 + shutter 2) stop every shutter at once
 // and drive the Wi-Fi gesture (StopGesture.h): release after 5 s = EZ mode, keep
@@ -45,7 +47,11 @@ class ButtonManager {
     Debouncer input;  // stable(): true = pressed
     uint32_t pressedMs;
     bool longDone;
+    bool live;           // false: held since the start (wiring?), ignored until released
+    uint32_t stopsSeen;  // the shutter's stop count when the button was pressed
   };
+
+  bool directionHeld(uint8_t shutter, ShutterAction action) const;
 
   bool readPressed(int8_t pin) const { return digitalRead(pin) == LOW; }
   bool debounce(Button& b, uint32_t nowMs) { return b.input.update(readPressed(b.pin), nowMs, debounceMs_); }
@@ -54,6 +60,7 @@ class ButtonManager {
   Button buttons_[kMaxButtons] = {};
   uint8_t count_ = 0;
   int8_t stopIndex_[kShutterCount] = {};  // index in buttons_, -1 = none
+  bool conflict_[kShutterCount] = {};     // UP and DOWN together: wait until both are released
   StopGesture gesture_;
   StopGesture::Event gestureEvent_ = StopGesture::Event::None;
   Button reset_{};

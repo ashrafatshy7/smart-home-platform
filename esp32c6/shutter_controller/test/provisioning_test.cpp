@@ -53,8 +53,13 @@ class FakePort : public ProvisioningPort {
     return true;
   }
   void stopSoftAp() override { apRunning = false; }
+  bool apClosing = false;      // AP mode needs a moment to close
+  bool link = true;
+  bool failCommit = false;
+  bool closing() const override { return apClosing; }
+  bool linked() const override { return link; }
   bool commitPending() override {
-    if (pendingSsid.empty()) return false;
+    if (failCommit || pendingSsid.empty()) return false;
     savedSsid = pendingSsid;
     saved = true;
     pendingSsid.clear();
@@ -378,6 +383,78 @@ static void testReconnect() {
   CHECK(r.fsm.attemptRunning());
 }
 
+static void testLostEvents() {
+  printf("The link is gone without an event\n");
+  Rig r(true);
+  r.begin();
+  r.fsm.onStaConnected(r.now);
+  r.port.link = false;
+  r.advance(5000);
+  r.port.link = true;  // a short gap is not a lost network
+  r.advance(1000);
+  r.port.link = false;
+  r.advance(9000);
+  CHECK(r.state() == ProvState::Ready);
+  r.advance(1500);
+  CHECK(r.state() == ProvState::Reconnecting && r.port.connects == 2);
+
+  printf("AP mode: the network drops while the access point is still open\n");
+  Rig a(true);
+  a.begin();
+  a.fsm.request(ProvMode::SoftAp, a.now);
+  a.port.pendingSsid = "new";
+  a.fsm.onSoftApCredentials(a.now);
+  a.fsm.onSoftApSuccess(a.now);
+  a.port.link = false;
+  a.fsm.onStaDisconnected(LinkFailure::Other, a.now);
+  const int before = a.port.connects;
+  a.advance(a.s.softApLingerMs + 200);
+  CHECK(a.state() == ProvState::Reconnecting && a.port.connects == before + 1);
+  CHECK(!a.port.apRunning && a.port.savedSsid == "new");
+}
+
+static void testSaveFails() {
+  printf("The new network cannot be saved: it stays in use, saved later\n");
+  Rig r(true);
+  r.begin();
+  r.fsm.request(ProvMode::SmartConfig, r.now);
+  r.port.pendingSsid = "new";
+  r.port.failCommit = true;
+  r.fsm.onSmartConfigCredentials(true, r.now);
+  r.fsm.onStaConnected(r.now);
+  r.fsm.onSmartConfigAckSent(r.now);
+  CHECK(r.state() == ProvState::DeviceRegistering && r.port.savedSsid == "home");
+  CHECK(std::string(r.fsm.lastError()) == "the new Wi-Fi network could not be saved");
+  r.advance(r.s.saveRetryMs + 200);
+  CHECK(r.port.savedSsid == "home");
+  r.port.failCommit = false;
+  r.advance(r.s.saveRetryMs + 200);
+  CHECK(r.port.savedSsid == "new" && r.port.commits == 1 && !r.fsm.lastError()[0]);
+}
+
+static void testClosing() {
+  printf("A new mode while AP mode is closing starts later, without waiting\n");
+  Rig r(true);
+  r.begin();
+  r.fsm.request(ProvMode::SoftAp, r.now);
+  r.port.apClosing = true;
+  r.fsm.request(ProvMode::SmartConfig, r.now);
+  r.advance(900);
+  CHECK(r.port.scStarts == 0 && !r.port.apRunning);
+  r.port.apClosing = false;
+  r.advance(100);
+  CHECK(r.state() == ProvState::SmartConfig && r.port.scRunning && r.port.scStarts == 1);
+  // Cancelled while waiting: back to the saved network, nothing starts later.
+  r.fsm.request(ProvMode::SoftAp, r.now);
+  r.port.apClosing = true;
+  r.fsm.request(ProvMode::SoftAp, r.now);
+  r.fsm.cancelProvisioning(r.now);
+  r.port.apClosing = false;
+  const int starts = r.port.apStarts;
+  r.advance(5000);
+  CHECK(r.state() == ProvState::WifiConnecting && r.port.apStarts == starts);
+}
+
 static void testBackoffFunction() {
   printf("Backoff\n");
   CHECK(backoffDelayMs(1, 2000, 120000, 0) == 2000);
@@ -413,6 +490,9 @@ int main() {
   testSoftApTimeoutDuringVerify();
   testManualCancelAndModeSwitch();
   testReconnect();
+  testLostEvents();
+  testSaveFails();
+  testClosing();
   testBackoffFunction();
   testWrap();
   if (gFailures) {

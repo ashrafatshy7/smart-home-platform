@@ -73,3 +73,13 @@ describe('message validation', () => {
     expect(parseState({ deviceId: 1 })).toBeNull();
   });
 });
+
+describe('position of a shutter', () => {
+  const channel = (extra: object) =>
+    parseState({ deviceId: 'C6-00000001', channels: [{ ch: 1, name: 'A', state: 'stopped', motion: 'idle', position: 50, ...extra }] })!.channels[0];
+  it('is unknown only when the device says so', () => {
+    expect(channel({ positionKnown: false }).positionKnown).toBe(false);
+    expect(channel({ positionKnown: true }).positionKnown).toBe(true);
+    expect(channel({}).positionKnown).toBe(true); // firmware before 3.3
+  });
+});

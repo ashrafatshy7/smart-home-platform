@@ -80,10 +80,38 @@ void ProvisioningFsm::fail(const char* why) {
   port_->discardPending();
 }
 
+// Closing AP mode takes about a second. The main loop, which also stops the
+// shutters, must not wait for it: the new mode starts from tick().
+bool ProvisioningFsm::startLater(ProvMode mode, uint32_t nowMs) {
+  startWaiting_ = port_->closing();
+  if (!startWaiting_) return false;
+  waitingMode_ = mode;
+  port_->disconnectStation();  // also a connection that waits for the same moment
+  setState(ProvState::Idle, nowMs);
+  return true;
+}
+
+void ProvisioningFsm::linkLost(uint32_t nowMs) {
+  unlinked_ = false;
+  lastError_ = "Wi-Fi connection lost";
+  attempt_ = 0;
+  attemptRunning_ = false;
+  nextAttemptMs_ = nowMs;  // first retry at once
+  setState(ProvState::Reconnecting, nowMs);
+}
+
+void ProvisioningFsm::commit(uint32_t nowMs) {
+  unsaved_ = !port_->commitPending();
+  if (!unsaved_) return;
+  lastError_ = "the new Wi-Fi network could not be saved";
+  saveAtMs_ = nowMs + s_.saveRetryMs;
+}
+
 void ProvisioningFsm::enterSmartConfig(uint32_t nowMs) {
   stopProvisioningServices();
   port_->discardPending();
   attemptRunning_ = false;
+  if (startLater(ProvMode::SmartConfig, nowMs)) return;
   if (!port_->startSmartConfig()) {
     fail("EZ mode could not start");
     setState(ProvState::Error, nowMs);
@@ -101,6 +129,7 @@ void ProvisioningFsm::enterSoftAp(uint32_t nowMs) {
   stopProvisioningServices();
   port_->discardPending();
   attemptRunning_ = false;
+  if (startLater(ProvMode::SoftAp, nowMs)) return;
   if (!port_->startSoftAp()) {
     fail("AP mode could not start");
     setState(ProvState::Error, nowMs);
@@ -116,7 +145,8 @@ void ProvisioningFsm::enterSoftAp(uint32_t nowMs) {
 }
 
 void ProvisioningFsm::cancelProvisioning(uint32_t nowMs) {
-  if (!provisioning()) return;
+  if (!provisioning() && !startWaiting_) return;
+  startWaiting_ = false;
   if (phase_ == Phase::Succeeded) closePairingWindow();
   stopProvisioningServices();
   port_->discardPending();
@@ -149,6 +179,7 @@ void ProvisioningFsm::connected(uint32_t nowMs) {
   attempt_ = 0;
   attemptRunning_ = false;
   connectedEvent_ = true;
+  unlinked_ = false;
   setState(ProvState::WifiConnected, nowMs);
   setState(pairingOpen_ ? ProvState::DeviceRegistering : ProvState::Ready, nowMs);
 }
@@ -219,14 +250,10 @@ void ProvisioningFsm::onStaDisconnected(LinkFailure why, uint32_t nowMs) {
     case ProvState::WifiConnected:
     case ProvState::DeviceRegistering:
     case ProvState::Ready:
-      lastError_ = "Wi-Fi connection lost";
-      attempt_ = 0;
-      attemptRunning_ = false;
-      nextAttemptMs_ = nowMs;  // first retry at once
-      setState(ProvState::Reconnecting, nowMs);
+      linkLost(nowMs);
       break;
     default:
-      break;
+      break;  // AP mode: tick() looks at the link when the mode ends
   }
 }
 
@@ -253,7 +280,7 @@ void ProvisioningFsm::onSoftApCredentials(uint32_t nowMs) {
 
 void ProvisioningFsm::onSoftApSuccess(uint32_t nowMs) {
   if (state_ != ProvState::SoftAp || phase_ == Phase::Succeeded) return;
-  if (!port_->commitPending()) lastError_ = "the new Wi-Fi network could not be saved";
+  commit(nowMs);
   setPhase(Phase::Succeeded);
   phaseDeadlineMs_ = nowMs + s_.softApLingerMs;
   openPairingWindow(nowMs);  // the app may claim before the access point is closed
@@ -282,7 +309,31 @@ void ProvisioningFsm::tick(uint32_t nowMs) {
     if (state_ == ProvState::DeviceRegistering) setState(ProvState::Ready, nowMs);
   }
 
+  if (unsaved_ && timeReached(nowMs, saveAtMs_)) {
+    commit(nowMs);
+    if (!unsaved_) lastError_ = "";
+    ++revision_;
+  }
+
   switch (state_) {
+    case ProvState::Idle:
+      if (startWaiting_ && !port_->closing()) request(waitingMode_, nowMs);
+      break;
+
+    // The events of the driver can be lost (full queue). What counts is the link.
+    case ProvState::WifiConnected:
+    case ProvState::DeviceRegistering:
+    case ProvState::Ready:
+      if (port_->linked()) {
+        unlinked_ = false;
+      } else if (!unlinked_) {
+        unlinked_ = true;
+        unlinkedSinceMs_ = nowMs;
+      } else if (elapsedMs(nowMs, unlinkedSinceMs_) >= s_.linkLostMs) {
+        linkLost(nowMs);
+      }
+      break;
+
     case ProvState::SmartConfig:
       if (phase_ == Phase::Listening && timeReached(nowMs, deadlineMs_)) {
         failSmartConfig("EZ mode timed out", nowMs);
@@ -290,7 +341,7 @@ void ProvisioningFsm::tick(uint32_t nowMs) {
         failSmartConfig("could not join the Wi-Fi network", nowMs);
       } else if (phase_ == Phase::Succeeded && timeReached(nowMs, phaseDeadlineMs_)) {
         stopProvisioningServices();
-        if (!port_->commitPending()) lastError_ = "the new Wi-Fi network could not be saved";
+        commit(nowMs);
         connected(nowMs);
       }
       break;
@@ -299,7 +350,8 @@ void ProvisioningFsm::tick(uint32_t nowMs) {
       if (phase_ == Phase::Succeeded) {
         if (timeReached(nowMs, phaseDeadlineMs_)) {
           stopProvisioningServices();  // the station stays connected to the new network
-          connected(nowMs);
+          if (port_->linked()) connected(nowMs);
+          else linkLost(nowMs);  // it dropped in the last seconds
         }
       } else if (timeReached(nowMs, deadlineMs_)) {
         if (phase_ == Phase::Verifying && !extended_) {

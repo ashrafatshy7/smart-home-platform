@@ -27,7 +27,10 @@ std::shared_ptr<BridgeJob> MainBridge::call(std::function<void(BridgeJob&)> fn, 
     delete h;
     return nullptr;
   }
-  if (xSemaphoreTake(job->done, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return nullptr;
+  if (xSemaphoreTake(job->done, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) {
+    if (job->gate.cancel()) return nullptr;
+    xSemaphoreTake(job->done, portMAX_DELAY);  // it is running right now: a moment more
+  }
   return job;
 }
 
@@ -51,7 +54,7 @@ void MainBridge::poll() {
   // A bounded number per pass keeps the shutters and buttons serviced.
   for (int i = 0; i < 8 && xQueueReceive(queue_, &h, 0) == pdTRUE; ++i) {
     BridgeJob& job = **h;
-    job.fn(job);
+    if (job.gate.start()) job.fn(job);
     if (job.done) xSemaphoreGive(job.done);
     delete h;  // the waiting caller keeps its own reference
   }

@@ -28,6 +28,8 @@ const char* toString(MotorCommand c);
 bool parseAction(const char* s, ShutterAction& out);
 // Accepts up, stop, down (case-insensitive).
 bool parseMotorCommand(const char* s, MotorCommand& out);
+// A whole text that is a decimal number 0..100. Not "50x", "nan", "0x10" or "".
+bool parsePercent(const char* s, float& out);
 
 inline Direction directionOf(MotorCommand c) {
   return c == MotorCommand::Up ? Direction::Up : c == MotorCommand::Down ? Direction::Down : Direction::None;
@@ -47,9 +49,12 @@ inline bool timeReached(uint32_t now, uint32_t at) { return static_cast<int32_t>
 // Wrap-safe time since `since`, 0 when `since` is later than `now`. The main loop
 // reads millis() once per pass, but a command in that pass may stamp a later
 // millis(): a plain `now - since` would then be about 4 billion.
+// "Later" is at most a minute; everything else counts up to 49.7 days (a signed
+// difference returned 0 from day 25 on, and relays waited for weeks).
 inline uint32_t elapsedMs(uint32_t now, uint32_t since) {
-  const int32_t d = static_cast<int32_t>(now - since);
-  return d > 0 ? static_cast<uint32_t>(d) : 0;
+  constexpr uint32_t kMaxLeadMs = 60000;
+  const uint32_t d = now - since;
+  return d > UINT32_MAX - kMaxLeadMs ? 0 : d;
 }
 
 }  // namespace sc

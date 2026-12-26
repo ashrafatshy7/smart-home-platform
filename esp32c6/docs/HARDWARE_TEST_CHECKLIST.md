@@ -34,8 +34,8 @@ New in 3.3, **motors disconnected**, watching the relay LEDs or a meter:
 - [ ] `restart` during a movement: both relays off before the restart, and none clicks during the start.
 - [ ] Upload over Wi-Fi during a movement: the relay goes off before the upload starts. Cancel an upload: the buttons work again.
 - [ ] Factory reset (BOOT 10 s): `wiring` still shows the same polarity, and no relay is on.
-- [ ] Power cut during a movement: `status` says "unknown"; *Close* runs the full time; afterwards the position is known.
-- [ ] 50 % while unknown: fully up, a pause, then down to about 50 %.
+- [x] (2026-12-26) Power cut during a movement: `status` says "unknown"; *Close* runs the full time; afterwards the position is known.
+- [x] (2026-12-26) 50 % while unknown: fully up, a pause, then down to about 50 %.
 - [ ] STOP held: app, remote and Home Assistant cannot move that shutter; the other one can.
 - [ ] UP + DOWN together: stops, and nothing starts until both are released.
 - [ ] Serial monitor connected but not reading (suspend it): the buttons still react at once.

@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "تسجيل الدخول إلى Smart Home",
+        "description": "استخدم حساب تطبيق Smart Home. ستُضاف جميع الستائر الموجودة في الحساب.",
+        "data": {
+          "email": "البريد الإلكتروني",
+          "password": "كلمة المرور",
+          "url": "عنوان الخادم"
+        },
+        "data_description": {
+          "email": "عنوان البريد الإلكتروني الذي تستخدمه في التطبيق.",
+          "password": "تُستخدم مرة واحدة لتسجيل الدخول، ولا يحفظها Home Assistant.",
+          "url": "تُرسل كلمة المرور إلى هذا العنوان. لا تغيّره إلا إذا كان لديك خادم Smart Home خاص بك."
+        }
+      },
+      "reauth_confirm": {
+        "title": "تسجيل الدخول من جديد",
+        "description": "انتهى تسجيل دخول {email}، مثلًا بسبب تغيير كلمة المرور. أدخل كلمة المرور الخاصة بـ {server}.",
+        "data": {
+          "password": "كلمة المرور"
+        },
+        "data_description": {
+          "password": "تُستخدم مرة واحدة لتسجيل الدخول، ولا يحفظها Home Assistant."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "تعذّر الوصول إلى الخادم. تحقق من العنوان ومن اتصال الإنترنت.",
+      "invalid_auth": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+      "invalid_url": "أدخل عنوانًا يبدأ بـ https://",
+      "too_many_requests": "محاولات كثيرة جدًا. انتظر 15 دقيقة ثم حاول مجددًا."
+    },
+    "abort": {
+      "already_configured": "هذا الحساب متصل بالفعل.",
+      "reauth_successful": "تم تسجيل الدخول من جديد.",
+      "wrong_account": "هذا حساب مختلف. أضفه كإدخال جديد."
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "تعذّر الوصول إلى خادم Smart Home."
+    },
+    "command_refused": {
+      "message": "رفض خادم Smart Home الأمر."
+    },
+    "device_offline": {
+      "message": "وحدة التحكم غير متصلة بالإنترنت."
+    },
+    "signed_out": {
+      "message": "انتهى تسجيل الدخول إلى Smart Home. سجّل الدخول من جديد."
+    }
+  }
+}

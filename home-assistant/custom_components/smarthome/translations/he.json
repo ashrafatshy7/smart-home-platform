@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "התחברות ל-Smart Home",
+        "description": "התחברו עם החשבון של אפליקציית Smart Home. כל התריסים שבחשבון יתווספו.",
+        "data": {
+          "email": "אימייל",
+          "password": "סיסמה",
+          "url": "כתובת השרת"
+        },
+        "data_description": {
+          "email": "כתובת האימייל שבה אתם משתמשים באפליקציה.",
+          "password": "משמשת פעם אחת להתחברות. Home Assistant לא שומר אותה.",
+          "url": "הסיסמה נשלחת לכתובת הזאת. שנו אותה רק אם יש לכם שרת Smart Home משלכם."
+        }
+      },
+      "reauth_confirm": {
+        "title": "התחברות מחדש",
+        "description": "ההתחברות של {email} הסתיימה, למשל כי הסיסמה הוחלפה. הזינו את הסיסמה עבור {server}.",
+        "data": {
+          "password": "סיסמה"
+        },
+        "data_description": {
+          "password": "משמשת פעם אחת להתחברות. Home Assistant לא שומר אותה."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "אין חיבור לשרת. בדקו את הכתובת ואת החיבור לאינטרנט.",
+      "invalid_auth": "האימייל או הסיסמה שגויים.",
+      "invalid_url": "הזינו כתובת שמתחילה ב-https://",
+      "too_many_requests": "יותר מדי ניסיונות. המתינו 15 דקות ונסו שוב."
+    },
+    "abort": {
+      "already_configured": "החשבון הזה כבר מחובר.",
+      "reauth_successful": "התחברתם מחדש.",
+      "wrong_account": "זה חשבון אחר. הוסיפו אותו כרשומה חדשה."
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "אין חיבור לשרת של Smart Home."
+    },
+    "command_refused": {
+      "message": "השרת של Smart Home דחה את הפקודה."
+    },
+    "device_offline": {
+      "message": "הבקר לא מחובר לאינטרנט."
+    },
+    "signed_out": {
+      "message": "ההתחברות ל-Smart Home הסתיימה. התחברו מחדש."
+    }
+  }
+}

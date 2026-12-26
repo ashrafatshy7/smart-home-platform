@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Smart Home",
+        "description": "Use the account of the Smart Home app. All shutters of the account are added.",
+        "data": {
+          "email": "E-mail",
+          "password": "Password",
+          "url": "Server address"
+        },
+        "data_description": {
+          "email": "The e-mail address you use in the app.",
+          "password": "Used once to sign in. Home Assistant does not store it.",
+          "url": "Your password is sent to this address. Only change it if you run a Smart Home server of your own."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "The sign-in of {email} has ended, for example because the password was changed. Enter the password for {server}.",
+        "data": {
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "Used once to sign in. Home Assistant does not store it."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The server cannot be reached. Check the address and your internet connection.",
+      "invalid_auth": "Wrong e-mail or password.",
+      "invalid_url": "Enter an address that starts with https://",
+      "too_many_requests": "Too many attempts. Wait 15 minutes and try again."
+    },
+    "abort": {
+      "already_configured": "This account is already connected.",
+      "reauth_successful": "You are signed in again.",
+      "wrong_account": "This is a different account. Add it as a new entry instead."
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "The Smart Home server cannot be reached."
+    },
+    "command_refused": {
+      "message": "The Smart Home server refused the command."
+    },
+    "device_offline": {
+      "message": "The controller is not connected to the internet."
+    },
+    "signed_out": {
+      "message": "The sign-in to Smart Home has ended. Sign in again."
+    }
+  }
+}

@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { useStatusText } from '../../../components/device';
+import { JoinAccount } from '../../../components/JoinAccount';
 import { ShutterCard, ShutterControls } from '../../../components/shutter';
 import { Button, Card, Group, ListRow, Notice, Screen, Section, StatusDot, Text } from '../../../components/ui';
 import { formatUptime } from '../../../lib/format';
@@ -22,6 +23,7 @@ export default function DeviceDetails() {
   const status = useApp((s) => s.status[id]);
   const live = useApp((s) => s.live[id]);
   const via = useApp((s) => s.via[id]);
+  const link = useApp((s) => s.link[id]);
   const room = useApp((s) => s.rooms.find((r) => r.id === s.devices[id]?.roomId));
   const statusText = useStatusText();
   if (!device) return null;
@@ -37,7 +39,7 @@ export default function DeviceDetails() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
           <StatusDot status={status ?? 'idle'} />
           <Text variant="bodyStrong" style={{ flex: 1 }}>
-            {statusText(status, via)}
+            {statusText(status, via, link)}
             {room ? ` · ${room.name}` : ''}
           </Text>
           {online ? <ShutterControls deviceId={id} ch="all" /> : null}
@@ -47,6 +49,12 @@ export default function DeviceDetails() {
         {status === 'unauthorized' ? <Notice tone="danger" text={t('device.unauthorizedBody')} /> : null}
         {!online && status !== 'unauthorized' ? <Button title={t('device.reconnect')} kind="secondary" icon="refresh" compact onPress={() => deviceManager.reconnect(id)} /> : null}
       </Card>
+
+      {!device.account && online ? (
+        <Section>
+          <JoinAccount device={device} />
+        </Section>
+      ) : null}
 
       <Section title={t('device.shutters')}>
         {(live?.channels ?? []).map((ch, i) => (
@@ -73,23 +81,25 @@ export default function DeviceDetails() {
           <ListRow title={t('device.deviceId')} value={device.deviceId} />
           <ListRow title={t('device.network')} value={net?.ssid || '-'} />
           <ListRow title={t('device.signal')} value={net ? `${net.rssi} dBm` : '-'} />
-          <ListRow title={t('device.address')} value={net?.ip || device.host} />
+          <ListRow title={t('device.address')} value={net?.ip || device.host || '-'} />
           <ListRow title={t('device.firmware')} value={live?.fw || device.firmware} />
           <ListRow title={t('device.uptime')} value={live && !remote ? formatUptime(live.uptimeS) : '-'} />
           <ListRow
-            title={t('device.mqtt')}
-            value={remote ? (online ? t('common.online') : t('common.offline')) : net?.mqtt === 'off' ? t('device.mqttOff') : net?.mqtt === 'connected' ? t('common.online') : net ? t('common.offline') : '-'}
+            title={t('device.cloud')}
+            value={!device.account ? t('device.cloudOff') : online && live?.cloud?.connected ? t('common.online') : t('common.offline')}
           />
         </Group>
       </Section>
 
       <Section>
         <Group>
-          <ListRow
-            title={t('device.identify')}
-            subtitle={t('device.identifyBody')}
-            onPress={() => deviceManager.request(id, 'identify').then(() => haptic.success(), () => haptic.error())}
-          />
+          {online && !remote ? (
+            <ListRow
+              title={t('device.identify')}
+              subtitle={t('device.identifyBody')}
+              onPress={() => deviceManager.request(id, 'identify').then(() => haptic.success(), () => haptic.error())}
+            />
+          ) : null}
           <ListRow title={t('device.settings')} onPress={() => router.push(`/device/${id}/settings`)} />
         </Group>
       </Section>

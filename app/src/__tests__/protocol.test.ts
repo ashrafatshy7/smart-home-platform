@@ -43,20 +43,21 @@ describe('message validation', () => {
   const info = {
     protocol: 1, deviceId: V.deviceId, deviceType: 'dual_shutter', name: 'Living room', model: 'm', firmwareVersion: '2.0.0',
     channels: 2, capabilities: ['open', 'close', 'stop', 'position', 7], positionEstimated: true, claimed: false, pairing: true,
-    provSession: '00112233445566778899aabbccddeeff',
+    provSessionId: V.ezSession.sessionIdHex,
   };
   it('accepts a valid info answer', () => {
     const p = parseInfo(info)!;
     expect(p.deviceId).toBe(V.deviceId);
     expect(p.capabilities).toEqual(['open', 'close', 'stop', 'position']);
-    expect(p.provSession).toBe(info.provSession);
+    expect(p.provSessionId).toBe(V.ezSession.sessionIdHex);
   });
   it('rejects wrong protocol or ID', () => {
     expect(parseInfo({ ...info, protocol: 2 })).toBeNull();
     expect(parseInfo({ ...info, deviceId: 'C6-cafe' })).toBeNull();
     expect(parseInfo(null)).toBeNull();
     expect(parseInfo([])).toBeNull();
-    expect(parseInfo({ ...info, provSession: 'nothex' })?.provSession).toBeUndefined();
+    expect(parseInfo({ ...info, provSessionId: 'nothex' })?.provSessionId).toBeUndefined();
+    expect(parseInfo({ ...info, provSessionId: undefined, provSession: '00112233445566778899aabbccddeeff' })?.provSessionId).toBeUndefined();
   });
   it('clamps state values', () => {
     const s = parseState({
@@ -70,5 +71,15 @@ describe('message validation', () => {
     expect(s.channels[0].position).toBe(100);
     expect(s.channels[0].motion).toBe('idle');
     expect(parseState({ deviceId: 1 })).toBeNull();
+  });
+});
+
+describe('position of a shutter', () => {
+  const channel = (extra: object) =>
+    parseState({ deviceId: 'C6-00000001', channels: [{ ch: 1, name: 'A', state: 'stopped', motion: 'idle', position: 50, ...extra }] })!.channels[0];
+  it('is unknown only when the device says so', () => {
+    expect(channel({ positionKnown: false }).positionKnown).toBe(false);
+    expect(channel({ positionKnown: true }).positionKnown).toBe(true);
+    expect(channel({}).positionKnown).toBe(true); // firmware before 3.3
   });
 });

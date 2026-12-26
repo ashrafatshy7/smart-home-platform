@@ -1,16 +1,20 @@
-// Pairing Progress: runs the selected flow and shows each stage as the device
-// (or the phone's OS) confirms it. Nothing advances on a timer.
+// Pairing Progress: runs the selected flow, then adds the device to the account,
+// and shows each stage as the device (or the phone's OS) confirms it. Nothing
+// advances on a timer.
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Platform, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
 
+import { joinErrorText } from '../../components/JoinAccount';
 import { Button, Card, Notice, Screen, Text } from '../../components/ui';
+import { phoneName } from '../../lib/cloud/account';
 import { apSsidFor, derivePairingSecrets } from '../../lib/crypto/pairing';
 import { randomHex } from '../../lib/crypto/random';
 import { haptic } from '../../lib/haptics';
+import { deviceManager } from '../../lib/net/manager';
 import { realDeps } from '../../lib/provisioning/adapters';
 import {
   AP_STAGES,
@@ -26,7 +30,7 @@ import {
   type Stage,
   type StageEvent,
 } from '../../lib/provisioning/flow';
-import { CLIENT_NAME_BYTES, cleanName, DEVICE_NAME_BYTES } from '../../lib/text';
+import { cleanName, DEVICE_NAME_BYTES } from '../../lib/text';
 import { usePairing } from '../../state/pairing';
 import { getClientId, saveDeviceKey } from '../../state/secure';
 import { useApp } from '../../state/store';
@@ -47,9 +51,12 @@ export default function Progress() {
   const host = usePairing((s) => s.host);
   const setMethod = usePairing((s) => s.setMethod);
   const fallbackPref = useApp((s) => s.settings.ezFallbackToAp);
-  const stages: Stage[] = method === 'ap' ? AP_STAGES : method === 'claim' ? CLAIM_STAGES : EZ_STAGES;
+  const stages: Stage[] = [...(method === 'ap' ? AP_STAGES : method === 'claim' ? CLAIM_STAGES : EZ_STAGES), 'account'];
   const [status, setStatus] = useState<Partial<Record<Stage, StageStatus>>>({});
   const [failure, setFailure] = useState<FlowError | null>(null);
+  // Paired, but not in the account: only that last step is tried again.
+  const [paired, setPaired] = useState<FlowResult | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const [run, setRun] = useState(0);
   const [activeSince, setActiveSince] = useState<number>(Date.now());
   const [now, setNow] = useState(Date.now());
@@ -60,8 +67,39 @@ export default function Progress() {
     return () => clearInterval(timer);
   }, []);
 
+  const emit = (e: StageEvent) => {
+    setStatus((s) => ({ ...s, [e.stage]: e.status }));
+    if (e.status === 'active') setActiveSince(Date.now());
+    if (e.status === 'done') haptic.tap();
+  };
+
+  const finish = (result: FlowResult) => {
+    usePairing.getState().finish(result);
+    router.replace('/add/done');
+  };
+
+  const join = async (result: FlowResult, signal?: AbortSignal) => {
+    setPaired(result);
+    setJoinError(null);
+    emit({ stage: 'account', status: 'active' });
+    try {
+      await deviceManager.join(result.info.deviceId);
+      if (signal?.aborted) return;
+      emit({ stage: 'account', status: 'done' });
+      haptic.success();
+      finish(result);
+    } catch (e) {
+      if (signal?.aborted) return;
+      haptic.error();
+      emit({ stage: 'account', status: 'failed' });
+      setJoinError(t(joinErrorText(e)) + (__DEV__ ? ` (${String((e as Error)?.message ?? e)})` : ''));
+    }
+  };
+
   useEffect(() => {
-    if (!info || !method || (method !== 'claim' && !network)) {
+    // EZ mode needs no device ID or setup code; AP mode and "already on my
+    // Wi-Fi" use the typed ones.
+    if (!method || (method !== 'ez' && !info) || (method !== 'claim' && !network)) {
       router.back();
       return;
     }
@@ -71,35 +109,36 @@ export default function Progress() {
     abort.current = ac;
     setFailure(null);
     setStatus({});
-    const emit = (e: StageEvent) => {
-      if (ac.signal.aborted) return;
-      setStatus((s) => ({ ...s, [e.stage]: e.status }));
-      if (e.status === 'active') setActiveSince(Date.now());
-      if (e.status === 'done') haptic.tap();
+    const onStage = (e: StageEvent) => {
+      if (!ac.signal.aborted) emit(e);
     };
     (async () => {
       const app = useApp.getState();
       const params: FlowParams = {
-        deviceId: info.deviceId,
-        secrets: derivePairingSecrets(info.setupCode, info.deviceId),
-        apSsid: apSsidFor(info.deviceId),
+        deviceId: method === 'ez' ? null : info!.deviceId,
+        secrets: method === 'ez' || !info ? null : derivePairingSecrets(info.setupCode, info.deviceId),
+        apSsid: info ? apSsidFor(info.deviceId) : '',
         network: network ?? { ssid: '', password: '' },
         clientId: await getClientId(),
-        clientName: cleanName(app.settings.clientName || (Platform.OS === 'ios' ? 'iPhone' : 'Android'), CLIENT_NAME_BYTES),
+        clientName: phoneName(),
         sessionHex: randomHex(16),
       };
-      const hints = host ? [host] : app.devices[info.deviceId]?.host ? [app.devices[info.deviceId].host] : [];
+      const knownHost = info ? app.devices[info.deviceId]?.host : undefined;
+      const hints = host ? [host] : knownHost ? [knownHost] : [];
       const result: FlowResult =
         method === 'ap'
-          ? await runAp(params, realDeps, emit, ac.signal)
+          ? await runAp(params, realDeps, onStage, ac.signal)
           : method === 'claim'
-            ? await runClaimOnly(params, realDeps, emit, ac.signal, hints)
-            : await runEz(params, realDeps, emit, ac.signal);
-      await saveDeviceKey(info.deviceId, result.clientKey);
-      const prev = app.devices[info.deviceId];
+            ? await runClaimOnly(params, realDeps, onStage, ac.signal, hints)
+            : await runEz(params, realDeps, onStage, ac.signal);
+      const deviceId = result.info.deviceId; // EZ mode: learned from the device itself
+      await saveDeviceKey(deviceId, result.clientKey);
+      const prev = useApp.getState().devices[deviceId];
       app.upsertDevice({
-        deviceId: info.deviceId,
-        name: cleanName(result.state?.name || result.info.name || info.deviceId, DEVICE_NAME_BYTES),
+        deviceId,
+        paired: true,
+        account: prev?.account ?? false,
+        name: cleanName(result.state?.name || result.info.name || deviceId, DEVICE_NAME_BYTES),
         type: result.info.deviceType,
         model: result.info.model,
         firmware: result.info.firmwareVersion,
@@ -112,10 +151,8 @@ export default function Progress() {
         favorite: prev?.favorite ?? true,
         addedAt: prev?.addedAt ?? Date.now(),
       });
-      if (result.state) app.setLive(info.deviceId, result.state);
-      haptic.success();
-      usePairing.getState().finish(result);
-      router.replace('/add/done');
+      if (result.state) app.setLive(deviceId, result.state);
+      await join(result, ac.signal);
     })()
       .catch((e) => {
         if (ac.signal.aborted) return;
@@ -143,7 +180,12 @@ export default function Progress() {
   return (
     <Screen
       footer={
-        failure ? (
+        joinError && paired ? (
+          <>
+            <Button title={t('common.retry')} icon="refresh" onPress={() => void join(paired)} />
+            <Button title={t('cloud.skip')} kind="ghost" onPress={() => finish(paired)} />
+          </>
+        ) : failure ? (
           <>
             {step === 'fallbackToAp' && method === 'ez' ? (
               <Button
@@ -151,8 +193,9 @@ export default function Progress() {
                 icon="swap-horizontal"
                 kind={fallbackPref ? 'primary' : 'secondary'}
                 onPress={() => {
+                  // AP mode is protected by the setup code: ask for it first.
                   setMethod('ap');
-                  router.replace('/add/ap');
+                  router.replace(info ? '/add/ap' : { pathname: '/add/code', params: { next: 'ap' } });
                 }}
               />
             ) : null}
@@ -165,7 +208,7 @@ export default function Progress() {
                 icon="keypad-outline"
                 onPress={() => {
                   usePairing.setState({ info: null });
-                  router.dismissTo('/add');
+                  router.replace({ pathname: '/add/code', params: method === 'ap' ? { next: 'ap' } : {} });
                 }}
               />
             ) : null}
@@ -181,7 +224,7 @@ export default function Progress() {
           <Button title={t('progress.cancel')} kind="ghost" onPress={cancel} />
         )
       }>
-      <Text variant="title">{failure ? t('progress.failed') : t('progress.title')}</Text>
+      <Text variant="title">{failure || joinError ? t('progress.failed') : t('progress.title')}</Text>
       <Card style={{ marginTop: space.xl, gap: space.lg }}>
         {stages.map((s) => {
           const st: StageStatus = status[s] ?? 'pending';
@@ -214,9 +257,21 @@ export default function Progress() {
           );
         })}
       </Card>
+      {joinError ? (
+        <Animated.View entering={FadeIn} style={{ marginTop: space.lg, gap: space.sm }}>
+          <Notice tone="danger" icon="alert-circle-outline" text={joinError} />
+          <Notice text={t('cloud.skipBody')} />
+        </Animated.View>
+      ) : null}
       {failure ? (
         <Animated.View entering={FadeIn} style={{ marginTop: space.lg, gap: space.sm }}>
           <Notice tone="danger" icon="alert-circle-outline" text={t(`progress.errors.${failure.code}`)} />
+          {/* Debug builds: what exactly went wrong. */}
+          {__DEV__ ? (
+            <Text variant="caption" color={c.textFaint} selectable>
+              {failure.message}
+            </Text>
+          ) : null}
           {step === 'fallbackToAp' && method === 'ez' ? <Notice text={t('progress.tryApBody')} /> : null}
           {step === 'joinManually' && info ? (
             <Card style={{ gap: space.sm }}>

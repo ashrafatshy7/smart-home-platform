@@ -79,7 +79,7 @@
       [
         "./plugins/withSmarthome",
         {
-          "multicast": false,
+          "multicast": true,
           "personalTeam": false
         }
       ],

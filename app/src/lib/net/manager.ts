@@ -1,178 +1,259 @@
-// Keeps one authenticated session per paired device while the app is in the
-// foreground, reconnects with exponential backoff, follows address changes
-// (DHCP) through discovery, and feeds live state (including changes made with
-// the physical buttons or the RF remote) into the store.
-// Away from home (device not on the local network) the shutters are controlled
-// through the user's Home Assistant when it is set up in the app (lib/ha); the
-// app switches back to the direct local session when the phone is home again.
+// Keeps every device reachable while the app is in the foreground and somebody is
+// signed in, in two ways at once:
+//  * at home: one authenticated session per device paired with this phone. It
+//    reconnects with backoff and follows address changes (DHCP) through discovery.
+//  * anywhere: the account's live connection to the server (lib/cloud), which
+//    carries every device of the account.
+// The direct way is preferred; the server takes over when the phone is away. Live
+// state (also changes made with the physical buttons) goes into the store.
 import NetInfo from '@react-native-community/netinfo';
 import { AppState as RNAppState, type AppStateStatus } from 'react-native';
 
+import i18n from '../../i18n';
+import { cloud } from '../cloud';
+import { CloudError, type ShutterCommand } from '../cloud/client';
+import { CloudHub } from '../cloud/hub';
+import { joinAccount, JoinError } from '../cloud/join';
+import type { CloudDevice, CloudRoom } from '../cloud/types';
 import { locateDevice } from '../discovery/discovery';
-import { HaError } from '../ha/client';
-import { HaRemote } from '../ha/remote';
-import { backoffMs } from './backoff';
-import { DeviceConnection, type Reply, RequestError } from '../protocol/connection';
+import { type ConnStatus, DeviceConnection, type Reply, RequestError } from '../protocol/connection';
 import { getInfo } from '../protocol/http';
 import { type ChannelState, type DeviceState, parseState, type ShutterAction } from '../protocol/types';
-import { deleteDeviceKey, getClientId, loadDeviceKey, loadHaToken } from '../../state/secure';
-import { type Device, useApp } from '../../state/store';
-
-export const haRemote = new HaRemote(async () => {
-  const url = useApp.getState().settings.haUrl;
-  if (!url) return null;
-  const token = await loadHaToken();
-  return token ? { url, token } : null;
-});
-
-// The device's state while it is reached through Home Assistant: the shutters
-// are live, the rest is what the device last reported locally.
-function remoteState(id: string, prev: DeviceState | undefined, dev: Device | undefined, channels: ChannelState[]): DeviceState {
-  return {
-    deviceId: id,
-    name: dev?.name ?? prev?.name ?? '',
-    type: prev?.type ?? dev?.type ?? '',
-    fw: prev?.fw ?? dev?.firmware ?? '',
-    uptimeS: prev?.uptimeS ?? 0,
-    net: prev?.net ?? { state: '', ssid: '', rssi: 0, ip: '', mqtt: 'connected', pairing: false },
-    channels,
-  };
-}
+import { deleteDeviceKey, getClientId, loadDeviceKey } from '../../state/secure';
+import { useSession } from '../../state/session';
+import { useApp } from '../../state/store';
+import { merge, roomFrom } from '../../state/sync';
+import { backoffMs } from './backoff';
+import { linkOf } from './route';
 
 type Entry = {
   conn: DeviceConnection | null;
-  remote: boolean; // controlled through Home Assistant right now
   attempt: number;
   timer: ReturnType<typeof setTimeout> | null;
   connecting: boolean;
+  status: ConnStatus; // of the local session
 };
 
+// While the server reaches the device, the home network is searched only a few
+// times (until the network changes): the phone is probably somewhere else.
+const LOCAL_TRIES_WHILE_REMOTE = 6;
 
 class DeviceManager {
   private entries = new Map<string, Entry>();
-  private active = RNAppState.currentState === 'active';
-  private started = false;
+  private remote = new Map<string, { online: boolean; channels: ChannelState[] | null }>(); // as the server reports it
+  private foreground = RNAppState.currentState !== 'background';
+  private running = false;
+  private listening = false;
   private inflight = new Map<string, Promise<Reply>>();
+  private hub = new CloudHub(cloud, {
+    onSync: (devices, rooms) => this.onSync(devices, rooms),
+    onUpdate: (u) => {
+      if (!useApp.getState().devices[u.deviceId]) return; // just added: the list follows
+      this.setRemote(u.deviceId, u.online, u.state);
+    },
+    onStatus: (server) => {
+      useSession.setState({ server });
+      for (const id of Object.keys(useApp.getState().devices)) this.publish(id);
+    },
+  });
 
+  private get active() {
+    return this.running && this.foreground;
+  }
+
+  // After signing in.
   start() {
-    if (this.started) return;
-    this.started = true;
+    if (this.running) return;
+    this.running = true;
+    this.listen();
+    this.resume();
+  }
+
+  // After signing out.
+  stop() {
+    this.running = false;
+    this.pause();
+    this.remote.clear();
+  }
+
+  private listen() {
+    if (this.listening) return;
+    this.listening = true;
     RNAppState.addEventListener('change', (s: AppStateStatus) => {
-      const wasActive = this.active;
-      this.active = s === 'active';
-      if (this.active && !wasActive) this.connectAll(true);
-      if (!this.active && wasActive) this.closeAll();
+      const was = this.active;
+      this.foreground = s === 'active';
+      if (this.active && !was) this.resume();
+      if (!this.active && was) this.pause();
     });
+    let network = '';
     NetInfo.addEventListener((n) => {
-      if (n.isConnected && this.active) this.connectAll(true);
+      const now = `${n.isConnected} ${n.type}`;
+      if (n.isConnected) this.connectAll(true);
+      // The first report only says which network the phone is on already.
+      if (network && network !== now) this.hub.restart();
+      network = now;
     });
     useApp.subscribe((s, prev) => {
-      if (s.devices !== prev.devices) {
-        for (const id of this.entries.keys()) if (!s.devices[id]) this.drop(id);
-        this.connectAll(false);
-      }
-      if (s.settings.haUrl !== prev.settings.haUrl) this.remoteConfigChanged();
+      if (s.devices === prev.devices) return;
+      for (const id of this.entries.keys()) if (!s.devices[id]) this.drop(id);
+      this.connectAll(false);
     });
-    this.connectAll(false);
   }
 
-  private entry(id: string): Entry {
-    let e = this.entries.get(id);
-    if (!e) {
-      e = { conn: null, remote: false, attempt: 0, timer: null, connecting: false };
-      this.entries.set(id, e);
-    }
-    return e;
+  private resume() {
+    this.hub.start();
+    this.connectAll(true);
   }
 
-  connectAll(now: boolean) {
-    if (!this.active) return;
-    for (const id of Object.keys(useApp.getState().devices)) {
-      const e = this.entry(id);
-      if (e.conn?.status === 'online' || e.connecting) continue;
-      if (e.remote && !now) continue; // remote: looked for locally again on network changes
-      if (now) {
-        e.attempt = 0;
-        if (e.timer) clearTimeout(e.timer);
-        e.timer = null;
-      }
-      if (!e.timer) void this.connect(id);
-    }
-  }
-
-  private closeAll() {
+  private pause() {
+    this.hub.stop();
     for (const [id, e] of this.entries) {
       if (e.timer) clearTimeout(e.timer);
       e.timer = null;
       e.conn?.close();
       e.conn = null;
-      e.remote = false;
-      useApp.getState().setStatus(id, 'idle');
+      this.setStatus(id, 'idle');
     }
-    haRemote.close();
+  }
+
+  private entry(id: string): Entry {
+    let e = this.entries.get(id);
+    if (!e) {
+      e = { conn: null, attempt: 0, timer: null, connecting: false, status: 'idle' };
+      this.entries.set(id, e);
+    }
+    return e;
+  }
+
+  // ---- what the screens show
+
+  private isLocal(id: string) {
+    return this.entries.get(id)?.conn?.status === 'online';
+  }
+
+  private isRemote(id: string) {
+    return !this.isLocal(id) && this.hub.status === 'online' && !!useApp.getState().devices[id]?.account && !!this.remote.get(id)?.online;
+  }
+
+  private setStatus(id: string, s: ConnStatus) {
+    this.entry(id).status = s;
+    this.publish(id);
+  }
+
+  private publish(id: string) {
+    const app = useApp.getState();
+    const dev = app.devices[id];
+    if (!dev) return;
+    const local = this.isLocal(id);
+    const remote = this.isRemote(id);
+    if (remote) app.setLive(id, this.remoteState(id));
+    if (local || remote) app.setVia(id, local ? 'local' : 'remote');
+    app.setLink(id, linkOf({ local, remote }, app.live[id]?.net.cloud));
+    const atHome = dev.paired ? this.entry(id).status : !this.active ? 'idle' : this.hub.status === 'connecting' ? 'connecting' : 'offline';
+    app.setStatus(id, local || remote ? 'online' : atHome);
+  }
+
+  private setRemote(id: string, online: boolean, channels: ChannelState[] | null) {
+    this.remote.set(id, { online, channels: channels ?? this.remote.get(id)?.channels ?? null });
+    // Never seen at home: show the last known state, also while it is offline.
+    if (!useApp.getState().live[id] && channels) useApp.getState().setLive(id, this.remoteState(id));
+    this.publish(id);
+  }
+
+  // The shutters are live; the rest is what the device last reported at home.
+  private remoteState(id: string): DeviceState {
+    const { devices, live } = useApp.getState();
+    const [dev, prev] = [devices[id], live[id]];
+    const channels = this.remote.get(id)?.channels ?? prev?.channels ?? [];
+    const nameOf = (ch: number) => prev?.channels.find((c) => c.ch === ch)?.name || i18n.t('added.shutter', { n: ch });
+    return {
+      deviceId: id,
+      name: dev.name,
+      type: dev.type,
+      fw: dev.firmware,
+      uptimeS: prev?.uptimeS ?? 0,
+      net: prev?.net ?? { state: '', ssid: '', rssi: 0, ip: '', mqtt: 'off', pairing: false },
+      cloud: { state: 'joined', connected: true },
+      channels: channels.map((c) => ({ ...c, name: c.name || nameOf(c.ch) })),
+    };
+  }
+
+  // ---- the account
+
+  private async onSync(devices: CloudDevice[], rooms: CloudRoom[]) {
+    await this.uploadRooms(rooms);
+    const app = useApp.getState();
+    const home = merge(app, devices, rooms);
+    app.setHome(home.devices, home.rooms);
+    this.remote.clear();
+    for (const d of devices) this.setRemote(d.id, d.online, d.state);
+    for (const id of Object.keys(home.devices)) this.publish(id);
+  }
+
+  // Rooms made before there was an account move to it once.
+  private async uploadRooms(rooms: CloudRoom[]) {
+    for (const r of useApp.getState().rooms.filter((x) => x.local)) {
+      let up = rooms.find((x) => x.name === r.name);
+      if (!up) rooms.push((up = await cloud.createRoom(r.name, r.icon)));
+      const { devices, rooms: all, setHome } = useApp.getState();
+      const saved = roomFrom(up);
+      setHome(
+        Object.fromEntries(Object.entries(devices).map(([id, d]) => [id, d.roomId === r.id ? { ...d, roomId: saved.id } : d])),
+        [...all.filter((x) => x.id !== r.id && x.id !== saved.id), saved],
+      );
+    }
+  }
+
+  // Adds a device this phone reaches at home to the signed-in account.
+  async join(id: string) {
+    if (!(await this.waitOnline(id, 15000))) throw new JoinError('not_home');
+    const d = useApp.getState().devices[id];
+    const added = await joinAccount({ deviceId: id, cloud, request: (op, params) => this.localRequest(id, op, params) });
+    const { rooms, updateDevice } = useApp.getState();
+    // What was chosen on this phone before goes along.
+    const roomId = rooms.some((r) => r.id === d.roomId && !r.local) ? d.roomId : null;
+    if (added) await cloud.updateDevice(id, { icon: d.icon, favorite: d.favorite, roomId }).catch(() => undefined);
+    updateDevice(id, { account: true });
+    await this.hub.refresh().catch(() => undefined);
+  }
+
+  // The device's own name counts. A rename at home reaches the other phones too.
+  renamed(id: string, name: string) {
+    const d = useApp.getState().devices[id];
+    if (!name || !d || d.name === name) return;
+    useApp.getState().updateDevice(id, { name });
+    if (d.account) cloud.updateDevice(id, { name }).catch(() => undefined);
+  }
+
+  // ---- the home network
+
+  connectAll(now: boolean) {
+    if (!this.active) return;
+    for (const d of Object.values(useApp.getState().devices)) {
+      if (!d.paired) continue;
+      const e = this.entry(d.deviceId);
+      if (e.conn?.status === 'online' || e.connecting) continue;
+      if (now) {
+        e.attempt = 0;
+        if (e.timer) clearTimeout(e.timer);
+        e.timer = null;
+      }
+      if (!e.timer) void this.connect(d.deviceId);
+    }
   }
 
   private drop(id: string) {
     const e = this.entries.get(id);
-    if (!e) return;
-    if (e.timer) clearTimeout(e.timer);
-    e.conn?.close();
-    if (e.remote) haRemote.detach(id);
+    if (e?.timer) clearTimeout(e.timer);
     this.entries.delete(id);
-  }
-
-  // The Home Assistant address or token was changed in the settings.
-  remoteConfigChanged() {
-    haRemote.close();
-    for (const [id, e] of this.entries) {
-      if (!e.remote) continue;
-      e.remote = false;
-      useApp.getState().setStatus(id, 'offline');
-    }
-    this.connectAll(true);
-  }
-
-  // Control through Home Assistant. Returns false when it is not set up or fails.
-  private async connectRemote(id: string): Promise<boolean> {
-    if (!useApp.getState().settings.haUrl) return false;
-    const e = this.entry(id);
-    e.conn?.close();
-    e.conn = null;
-    const names = Object.fromEntries((useApp.getState().live[id]?.channels ?? []).map((c) => [c.ch, c.name]));
-    if (!e.remote) useApp.getState().setStatus(id, 'connecting');
-    e.remote = true;
-    try {
-      await haRemote.attach(
-        id,
-        {
-          onChannels: (channels, available) => {
-            if (!this.entries.get(id)?.remote) return;
-            const s = useApp.getState();
-            s.setVia(id, 'remote');
-            s.setLive(id, remoteState(id, s.live[id], s.devices[id], channels));
-            s.setStatus(id, available ? 'online' : 'offline');
-          },
-          onClosed: () => {
-            const en = this.entries.get(id);
-            if (!en?.remote) return;
-            en.remote = false;
-            useApp.getState().setStatus(id, 'offline');
-            this.schedule(id);
-          },
-        },
-        names,
-      );
-      e.attempt = 0;
-      return true;
-    } catch {
-      e.remote = false;
-      return false;
-    }
+    this.remote.delete(id);
+    e?.conn?.close();
   }
 
   private schedule(id: string) {
     const e = this.entry(id);
-    if (!this.active || e.timer || !useApp.getState().devices[id]) return;
+    if (!this.active || e.timer || !useApp.getState().devices[id]?.paired) return;
+    if (this.isRemote(id) && e.attempt >= LOCAL_TRIES_WHILE_REMOTE) return;
     const delay = backoffMs(e.attempt++);
     e.timer = setTimeout(() => {
       e.timer = null;
@@ -182,25 +263,24 @@ class DeviceManager {
 
   private async connect(id: string) {
     const e = this.entry(id);
-    const app = useApp.getState();
-    const dev = app.devices[id];
-    if (!dev || e.connecting || !this.active) return;
+    const dev = useApp.getState().devices[id];
+    if (!dev?.paired || e.connecting || !this.active) return;
     e.connecting = true;
     try {
       const key = await loadDeviceKey(id);
       if (!key) {
-        app.setStatus(id, 'unauthorized');
+        this.setStatus(id, 'unauthorized');
         return;
       }
-      // Look for the device on the local network (only when the phone is on Wi-Fi / Ethernet).
+      // Only on Wi-Fi / Ethernet can the device be on the same network.
       const net = await NetInfo.fetch();
       let host: string | null = null;
       if (net.type === 'wifi' || net.type === 'ethernet') {
-        host = dev.host;
-        if (!(await getInfo(host, 2500))) {
+        host = dev.host || null;
+        if (!host || !(await getInfo(host, 2500))) {
           // Address changed (DHCP) or device not here: look for it by ID.
           try {
-            const found = await locateDevice(id, { hints: [host], timeoutMs: 8000 });
+            const found = await locateDevice(id, { hints: host ? [host] : [], timeoutMs: 8000 });
             host = found.host;
             useApp.getState().updateDevice(id, { host });
           } catch {
@@ -209,17 +289,12 @@ class DeviceManager {
         }
       }
       if (!host) {
-        // Not reachable locally (away from home): try Home Assistant.
-        if (await this.connectRemote(id)) return;
-        app.setStatus(id, 'offline');
+        this.setStatus(id, 'offline');
         this.schedule(id);
         return;
       }
-      if (e.remote) {
-        e.remote = false;
-        haRemote.detach(id);
-      }
       const clientId = await getClientId();
+      if (!this.active || this.entries.get(id) !== e) return; // paused or removed meanwhile
       e.conn?.close();
       const conn = new DeviceConnection({
         deviceId: id,
@@ -227,27 +302,20 @@ class DeviceManager {
         clientKey: key,
         onStatus: (s) => {
           if (this.entries.get(id)?.conn !== conn) return;
-          useApp.getState().setStatus(id, s);
+          this.setStatus(id, s);
           if (s === 'offline') this.schedule(id);
         },
-        onState: (st) => {
-          useApp.getState().setLive(id, st);
-          if (st.name && st.name !== useApp.getState().devices[id]?.name) {
-            // renamed elsewhere (another phone, Home Assistant, web page)
-            useApp.getState().updateDevice(id, { name: st.name });
-          }
-        },
+        onState: (st) => this.onLocalState(id, st),
       });
       e.conn = conn;
       await conn.open(host);
       e.attempt = 0;
-      useApp.getState().setVia(id, 'local');
       const reply = await conn.request('state');
       const st = parseState(reply.state);
-      if (st) useApp.getState().setLive(id, st);
+      if (st) this.onLocalState(id, st);
     } catch (err) {
       if (err instanceof RequestError && err.code === 'unauthorized') {
-        useApp.getState().setStatus(id, 'unauthorized');
+        this.setStatus(id, 'unauthorized');
       } else {
         this.schedule(id);
       }
@@ -256,38 +324,52 @@ class DeviceManager {
     }
   }
 
+  private onLocalState(id: string, st: DeviceState) {
+    if (!this.isLocal(id)) return;
+    useApp.getState().setLive(id, st);
+    this.publish(id); // the device's cloud sync state may have changed
+    this.renamed(id, st.name);
+  }
+
+  // ---- commands
+
+  // Over the direct session only: settings, pairing, joining an account.
+  private localRequest(id: string, op: string, params: Record<string, unknown> = {}): Promise<Reply> {
+    const conn = this.entries.get(id)?.conn;
+    if (!conn || conn.status !== 'online') return Promise.reject(new RequestError('offline'));
+    return conn.request(op, params);
+  }
+
   // Sends one command. The same command to the same device while an identical
   // one is still waiting for its answer is not sent twice (double taps).
   request(id: string, op: string, params: Record<string, unknown> = {}): Promise<Reply> {
-    const e = this.entries.get(id);
     const key = `${id}|${op}|${JSON.stringify(params)}`;
     const existing = this.inflight.get(key);
     if (existing) return existing;
     let p: Promise<Reply>;
-    if (e?.remote) {
-      // Through Home Assistant only the shutters can be controlled.
-      if (op !== 'shutter') return Promise.reject(new RequestError('remote_unsupported'));
-      const position = typeof params.position === 'number' ? params.position : undefined;
-      p = haRemote.shutter(id, params.ch as number | 'all', params.action as ShutterAction, position).then(
-        (): Reply => ({ re: 0, ok: true }),
-        (err: unknown) => {
-          throw new RequestError(err instanceof HaError ? err.code : 'failed');
-        },
-      );
-    } else {
-      const conn = e?.conn;
-      if (!conn || conn.status !== 'online') {
-        this.connectAll(true);
-        return Promise.reject(new RequestError('offline'));
-      }
-      p = conn.request(op, params);
+    if (this.isLocal(id)) p = this.localRequest(id, op, params);
+    else if (this.isRemote(id)) p = this.remoteRequest(id, op, params);
+    else {
+      this.connectAll(true);
+      return Promise.reject(new RequestError('offline'));
     }
     p = p.finally(() => this.inflight.delete(key));
     this.inflight.set(key, p);
     return p;
   }
 
-  shutter(id: string, ch: number | 'all', action: ShutterAction, position?: number) {
+  // Through the server only the shutters can be controlled.
+  private async remoteRequest(id: string, op: string, { ch, action, position }: Record<string, unknown>): Promise<Reply> {
+    if (op !== 'shutter') throw new RequestError('remote_unsupported');
+    try {
+      await cloud.command(id, { channel: ch, action, ...(position === undefined ? {} : { position }) } as ShutterCommand);
+      return { re: 0, ok: true };
+    } catch (e) {
+      throw new RequestError(e instanceof CloudError ? e.code : 'failed');
+    }
+  }
+
+  shutter(id: string, ch: number | 'all', action: ShutterAction, position?: number): Promise<Reply> {
     return this.request(id, 'shutter', position === undefined ? { ch, action } : { ch, action, position });
   }
 
@@ -296,33 +378,51 @@ class DeviceManager {
     return Promise.allSettled(ids.map((id) => this.shutter(id, 'all', action)));
   }
 
-  // Removes the device from this app. The device is asked to forget this app's
-  // key as well (so the key is useless even if it were ever recovered); when the
-  // device is offline the local key is still deleted.
+  // ---- removing
+
+  // Removes the device from the account, and with it from every phone, and ends
+  // this phone's own pairing. Rejects when the server cannot be reached.
   async forget(id: string) {
-    try {
-      const clientId = await getClientId();
-      await this.request(id, 'client_remove', { clientId });
-    } catch {
-      // offline: the device keeps the entry until removed from another app or reset
+    if (useApp.getState().devices[id]?.account) {
+      await cloud.removeDevice(id).catch((e: unknown) => {
+        if (!(e instanceof CloudError && e.status === 404)) throw e; // 404: removed already
+      });
     }
+    await this.unpair(id);
     this.drop(id);
-    await deleteDeviceKey(id);
     useApp.getState().removeDevice(id);
   }
 
-  // Resolves true once the device's session is up (or false after timeoutMs).
+  async unpairAll() {
+    await Promise.all(Object.keys(useApp.getState().devices).map((id) => this.unpair(id)));
+  }
+
+  // The device is asked to forget this phone's key as well (so the key is useless
+  // even if it were ever recovered); when it is offline the key is still deleted here.
+  private async unpair(id: string) {
+    try {
+      await this.localRequest(id, 'client_remove', { clientId: await getClientId() });
+    } catch {
+      // offline: the device keeps the entry until removed from another app or reset
+    }
+    await deleteDeviceKey(id);
+  }
+
+  // ---- waiting
+
+  // Resolves true once the direct session is up (or false after timeoutMs).
   async waitOnline(id: string, timeoutMs = 10000): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     this.connectAll(true);
     while (Date.now() < deadline) {
-      if (this.entries.get(id)?.conn?.status === 'online') return true;
+      if (this.isLocal(id)) return true;
       await new Promise((r) => setTimeout(r, 250));
     }
     return false;
   }
 
   reconnect(id: string) {
+    this.hub.restart();
     const e = this.entry(id);
     e.attempt = 0;
     if (e.timer) clearTimeout(e.timer);

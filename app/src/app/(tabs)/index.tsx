@@ -8,6 +8,7 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
+import { JoinAccount } from '../../components/JoinAccount';
 import { GroupBar, ShutterCard } from '../../components/shutter';
 import { Button, Card, DEVICE_ICONS, EmptyState, Screen, Section, Text } from '../../components/ui';
 import { haptic } from '../../lib/haptics';
@@ -61,6 +62,14 @@ export default function Home() {
         />
       ) : (
         <>
+          {/* Only while they can be added: at home, connected directly. */}
+          {devices
+            .filter((d) => !d.account && status[d.deviceId] === 'online')
+            .map((d) => (
+              <Section key={d.deviceId}>
+                <JoinAccount device={d} />
+              </Section>
+            ))}
           <Section>
             <GroupBar ids={devices.map((d) => d.deviceId)} title={t('home.allShutters')} />
           </Section>

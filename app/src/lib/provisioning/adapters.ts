@@ -111,11 +111,11 @@ export const realDeps: FlowDeps = {
       }
     },
   },
-  async locate(deviceId, hints, signal, timeoutMs) {
-    return locateDevice(deviceId, { hints, signal, timeoutMs });
+  async locate(match, hints, signal, timeoutMs) {
+    return locateDevice(match, { hints, signal, timeoutMs });
   },
-  async claim(host, p) {
-    return claimDevice({ host, deviceId: p.deviceId, claimKey: p.secrets.claimKey, clientId: p.clientId, clientName: p.clientName });
+  async claim(host, deviceId, claimKey, p) {
+    return claimDevice({ host, deviceId, claimKey, clientId: p.clientId, clientName: p.clientName });
   },
   async connect(host, deviceId, clientId, clientKey) {
     const conn = new DeviceConnection({ deviceId, clientId, clientKey });

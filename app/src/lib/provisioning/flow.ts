@@ -2,7 +2,7 @@
 // reports success on its own: every stage completes only on an answer from the
 // device (or the phone's OS), and every failure is reported with a reason.
 // Platform services are injected (see adapters.ts), so the logic is unit-tested.
-import type { PairingSecrets } from '../crypto/pairing';
+import { ezClaimKey, ezSessionId, type PairingSecrets } from '../crypto/pairing';
 import type { DeviceInfo, DeviceState } from '../protocol/types';
 
 export type Method = 'ez' | 'ap';
@@ -14,8 +14,9 @@ export type Stage =
   | 'deviceJoining' // device joins the home Wi-Fi and gets an IP address
   | 'returnHome' // AP: phone leaves the device network
   | 'locate' // find the device on the home network
-  | 'claim' // prove the setup code, receive this app's key
-  | 'connect'; // authenticated control session works
+  | 'claim' // prove the setup code (AP) or the EZ session, receive this app's key
+  | 'connect' // authenticated control session works
+  | 'account'; // the device joins the user's account (lib/cloud/join.ts), after the flow itself
 
 export const EZ_STAGES: Stage[] = ['sendCredentials', 'deviceJoining', 'locate', 'claim', 'connect'];
 export const AP_STAGES: Stage[] = ['joinAp', 'secureSession', 'deviceJoining', 'returnHome', 'locate', 'claim', 'connect'];
@@ -47,8 +48,10 @@ export class FlowError extends Error {
 export type Network = { ssid: string; bssid?: string; password: string };
 
 export type FlowParams = {
-  deviceId: string;
-  secrets: PairingSecrets;
+  // AP mode and "already on my Wi-Fi": typed by the user with the setup code.
+  // EZ mode: unknown (null) until the device is found by its session tag.
+  deviceId: string | null;
+  secrets: PairingSecrets | null; // from the setup code; null in EZ mode
   apSsid: string;
   network: Network;
   clientId: string;
@@ -63,6 +66,7 @@ export interface FlowDeps {
     available(): boolean;
     // Resolves with the device's IP once the device acknowledged (it only does so
     // after it joined the network and got an address). Rejects on error / abort.
+    // aesKey '' = unencrypted (EZ mode without a setup code).
     run(p: { ssid: string; bssid?: string; password: string; aesKey: string; reservedHex: string }, signal: AbortSignal, timeoutMs: number): Promise<{ address: string }>;
   };
   softap: {
@@ -71,12 +75,20 @@ export interface FlowDeps {
     provision(ssid: string, password: string): Promise<void>; // resolves when the device reports success
     leave(apSsid: string): Promise<void>;
   };
-  locate(deviceId: string, hints: string[], signal: AbortSignal, timeoutMs: number): Promise<{ host: string; info: DeviceInfo }>;
-  claim(host: string, p: FlowParams): Promise<Uint8Array>;
+  locate(match: (info: DeviceInfo) => boolean, hints: string[], signal: AbortSignal, timeoutMs: number): Promise<{ host: string; info: DeviceInfo }>;
+  claim(host: string, deviceId: string, claimKey: Uint8Array, p: FlowParams): Promise<Uint8Array>;
   connect(host: string, deviceId: string, clientId: string, clientKey: Uint8Array): Promise<DeviceState | null>;
 }
 
 export type StageEvent = { stage: Stage; status: 'active' | 'done' | 'failed'; detail?: string };
+
+// ESPTouch V2 reserved data for an EZ session: the session's hex text as ASCII
+// bytes (hex-encoded for the native module). Unencrypted ESPTouch V2 sends bytes
+// above 127 in a separate "encoded" section that the ESP32 delivered empty
+// (tested 2026-12-14); text travels with the password and arrives intact.
+export function esptouchReserved(sessionHex: string): string {
+  return Array.from(sessionHex, (ch) => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+}
 
 export const EZ_TIMEOUT_MS = 70000; // the device listens 60 s; a little slack for the ack
 export const LOCATE_TIMEOUT_MS = 45000;
@@ -96,6 +108,26 @@ function claimFailure(e: unknown): FailureCode {
   return 'claim_failed';
 }
 
+// The device may still be busy right after joining the network, and Wi-Fi may need a
+// moment. That is no reason to give up: only a real refusal is.
+const RETRY_FOR_MS = 40000;
+const RETRY_PAUSE_MS = 1000;
+const TRY_AGAIN = ['busy', 'nonce_expired', 'offline', 'timeout', 'closed', 'disconnected'];
+
+async function patiently<T>(signal: AbortSignal, fn: () => Promise<T>, refused: (e: unknown) => boolean): Promise<T> {
+  const until = Date.now() + RETRY_FOR_MS;
+  for (;;) {
+    try {
+      return await fn();
+    } catch (e) {
+      const code = (e as { code?: unknown })?.code;
+      const again = !refused(e) && (typeof code !== 'string' || TRY_AGAIN.includes(code));
+      if (!again || signal.aborted || Date.now() + RETRY_PAUSE_MS > until) throw e;
+      await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
+    }
+  }
+}
+
 async function step<T>(stage: Stage, emit: (e: StageEvent) => void, signal: AbortSignal, fn: () => Promise<T>, fail: (e: unknown) => FailureCode): Promise<T> {
   if (signal.aborted) throw new FlowError('cancelled', stage);
   emit({ stage, status: 'active' });
@@ -111,10 +143,30 @@ async function step<T>(stage: Stage, emit: (e: StageEvent) => void, signal: Abor
   }
 }
 
-async function finish(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent) => void, signal: AbortSignal, hints: string[]): Promise<FlowResult> {
-  const found = await step('locate', emit, signal, () => deps.locate(p.deviceId, hints, signal, LOCATE_TIMEOUT_MS), () => 'device_not_found');
-  const clientKey = await step('claim', emit, signal, () => deps.claim(found.host, p), claimFailure);
-  const state = await step('connect', emit, signal, () => deps.connect(found.host, p.deviceId, p.clientId, clientKey), () => 'connect_failed');
+type Pairing = { match: (info: DeviceInfo) => boolean; claimKey: (deviceId: string) => Uint8Array };
+
+// With the setup code: the typed device, the code's claim key.
+function byCode(p: FlowParams): Pairing {
+  const id = p.deviceId;
+  const secrets = p.secrets;
+  if (!id || !secrets) throw new FlowError('wrong_code', 'locate', 'setup code missing');
+  return { match: (i) => i.deviceId === id, claimKey: () => secrets.claimKey };
+}
+
+// EZ mode without a code: the device that reports this attempt's session tag,
+// the session's claim key.
+function bySession(p: FlowParams): Pairing {
+  return {
+    match: (i) => i.provSessionId !== undefined && i.provSessionId === ezSessionId(p.sessionHex, i.deviceId),
+    claimKey: (deviceId) => ezClaimKey(p.sessionHex, deviceId),
+  };
+}
+
+async function finish(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent) => void, signal: AbortSignal, hints: string[], how: Pairing): Promise<FlowResult> {
+  const found = await step('locate', emit, signal, () => deps.locate(how.match, hints, signal, LOCATE_TIMEOUT_MS), () => 'device_not_found');
+  const deviceId = found.info.deviceId;
+  const clientKey = await step('claim', emit, signal, () => patiently(signal, () => deps.claim(found.host, deviceId, how.claimKey(deviceId), p), (e) => claimFailure(e) !== 'claim_failed'), claimFailure);
+  const state = await step('connect', emit, signal, () => patiently(signal, () => deps.connect(found.host, deviceId, p.clientId, clientKey), () => false), () => 'connect_failed');
   return { host: found.host, info: found.info, clientKey, state };
 }
 
@@ -128,7 +180,11 @@ export async function runEz(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent)
   let ack: { address: string };
   try {
     ack = await deps.esptouch.run(
-      { ssid: p.network.ssid, bssid: p.network.bssid, password: p.network.password, aesKey: p.secrets.esptouchKey, reservedHex: p.sessionHex },
+      // No setup code: unencrypted ESPTouch V2 (user decision; the device listens
+      // without a key). The session bytes become this attempt's claim secret.
+      // The session goes as its 32 hex characters (ASCII), not as raw bytes: see
+      // esptouchReserved().
+      { ssid: p.network.ssid, bssid: p.network.bssid, password: p.network.password, aesKey: '', reservedHex: esptouchReserved(p.sessionHex) },
       signal,
       EZ_TIMEOUT_MS,
     );
@@ -139,17 +195,19 @@ export async function runEz(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent)
   }
   emit({ stage: 'sendCredentials', status: 'done' });
   emit({ stage: 'deviceJoining', status: 'done', detail: ack.address });
-  return finish(p, deps, emit, signal, ack.address ? [ack.address] : []);
+  return finish(p, deps, emit, signal, ack.address ? [ack.address] : [], bySession(p));
 }
 
 export async function runAp(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent) => void, signal: AbortSignal): Promise<FlowResult> {
+  const how = byCode(p);
+  const secrets = p.secrets!;
   let joined = false;
   try {
     await step('joinAp', emit, signal, async () => {
-      await deps.softap.join(p.apSsid, p.secrets.apPassword);
+      await deps.softap.join(p.apSsid, secrets.apPassword);
       joined = true;
     }, joinFailure);
-    await step('secureSession', emit, signal, () => deps.softap.connect(p.apSsid, p.secrets.pop, p.secrets.apPassword), () => 'secure_session_failed');
+    await step('secureSession', emit, signal, () => deps.softap.connect(p.apSsid, secrets.pop, secrets.apPassword), () => 'secure_session_failed');
     // One call: the encrypted network settings go to the device, which joins the
     // network and reports the result (success only with an IP address).
     await step('deviceJoining', emit, signal, () => deps.softap.provision(p.network.ssid, p.network.password), classifyProvisionError);
@@ -158,7 +216,7 @@ export async function runAp(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent)
     throw e;
   }
   await step('returnHome', emit, signal, () => deps.softap.leave(p.apSsid), () => 'provision_failed');
-  return finish(p, deps, emit, signal, []);
+  return finish(p, deps, emit, signal, [], how);
 }
 
 // The device is already on the home network (set up earlier, or through its
@@ -166,7 +224,7 @@ export async function runAp(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent)
 export const CLAIM_STAGES: Stage[] = ['locate', 'claim', 'connect'];
 
 export async function runClaimOnly(p: FlowParams, deps: FlowDeps, emit: (e: StageEvent) => void, signal: AbortSignal, hints: string[] = []): Promise<FlowResult> {
-  return finish(p, deps, emit, signal, hints);
+  return finish(p, deps, emit, signal, hints, byCode(p));
 }
 
 function joinFailure(e: unknown): FailureCode {

@@ -9,6 +9,8 @@ import { DeviceRow } from '../../components/device';
 import { GroupBar } from '../../components/shutter';
 import { RoomEditor } from '../../components/RoomEditor';
 import { Button, Card, EmptyState, IconButton, Section, Screen, Text } from '../../components/ui';
+import { removeRoom } from '../../lib/cloud/account';
+import { cloudErrorText } from '../../lib/cloud/errors';
 import { deviceList, type Room, useApp } from '../../state/store';
 import { space, useTheme } from '../../theme';
 
@@ -17,14 +19,19 @@ export default function Rooms() {
   const { t } = useTranslation();
   const rooms = useApp((s) => s.rooms);
   const devices = useApp(useShallow(deviceList));
-  const removeRoom = useApp((s) => s.removeRoom);
   const [editing, setEditing] = useState<Room | null>(null);
   const [open, setOpen] = useState(false);
 
   const confirmDelete = (r: Room) =>
     Alert.alert(t('common.delete'), t('rooms.deleteConfirm', { name: r.name }), [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: t('common.delete'), style: 'destructive', onPress: () => removeRoom(r.id) },
+      {
+        text: t('common.delete'),
+        style: 'destructive',
+        onPress: () => {
+          removeRoom(r.id).catch((e) => Alert.alert(t('common.error'), t(`cloud.errors.${cloudErrorText(e)}`)));
+        },
+      },
     ]);
 
   const unassigned = devices.filter((d) => !d.roomId || !rooms.some((r) => r.id === d.roomId));

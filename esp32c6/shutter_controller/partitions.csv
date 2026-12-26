@@ -1,0 +1,18 @@
+# Firmware 3.x partition table (8 MiB flash). Picked up automatically by the
+# Arduino IDE / arduino-cli because it is in the sketch folder.
+#
+# otadata and app0 stay at 0xe000 / 0x10000 (the Arduino upload writes there).
+# nvs_legacy is the 20 KB NVS of firmware 2.x: its data is moved into the new
+# 256 KB "nvs" on the first start and the area is erased (src/core/NvsMigration).
+# Its subtype is "undefined" on purpose: the Arduino core formats the *first*
+# NVS-type partition when "nvs" cannot be opened, and that must never be this one.
+# "nvs" must keep its offset and size: it holds the settings, the device identity,
+# the positions and the paired apps. 0x7D0000 - 0x7EFFFF is unused.
+#
+# Name,          Type, SubType,   Offset,   Size,     Flags
+nvs_legacy,      data, undefined, 0x9000,   0x5000,
+otadata,         data, ota,       0xe000,   0x2000,
+app0,            app,  ota_0,     0x10000,  0x3C0000,
+app1,            app,  ota_1,     0x3D0000, 0x3C0000,
+nvs,             data, nvs,       0x790000, 0x40000,
+coredump,        data, coredump,  0x7F0000, 0x10000,

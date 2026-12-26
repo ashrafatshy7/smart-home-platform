@@ -1,4 +1,4 @@
-// Device Settings: names, travel times, calibration, status light, paired
+// Device Settings: room and icon (from anywhere), and at home names, travel times, calibration, status light, paired
 // phones, pairing window, Wi-Fi change, restart and removal. Values come from
 // the device (get_settings) and are validated by it again on save.
 import { router, useLocalSearchParams } from 'expo-router';
@@ -6,7 +6,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, View } from 'react-native';
 
+import { DevicePlace, type Place } from '../../../components/DevicePlace';
 import { Button, Field, Group, ListRow, Notice, Screen, Section, Segmented, Text } from '../../../components/ui';
+import { saveDevice } from '../../../lib/cloud/account';
+import { cloudErrorText } from '../../../lib/cloud/errors';
 import { haptic } from '../../../lib/haptics';
 import { deviceManager } from '../../../lib/net/manager';
 import { RequestError } from '../../../lib/protocol/connection';
@@ -82,7 +85,7 @@ export default function DeviceSettings() {
         shutters: shutters.map((s) => ({ travel_up_s: Number(s.up.replace(',', '.')), travel_down_s: Number(s.down.replace(',', '.')) })),
       };
       await deviceManager.request(id, 'set_settings', { patch });
-      if (devName) useApp.getState().updateDevice(id, { name: devName });
+      deviceManager.renamed(id, devName);
       haptic.success();
       setMessage({ tone: 'default', text: t('common.saved') });
       await load();
@@ -90,6 +93,24 @@ export default function DeviceSettings() {
       fail(e);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const savePlace = (place: Place) => {
+    setMessage(null);
+    saveDevice(id, place).catch((e) => {
+      haptic.error();
+      setMessage({ tone: 'danger', text: t(`cloud.errors.${cloudErrorText(e)}`) });
+    });
+  };
+
+  const remove = async () => {
+    try {
+      await deviceManager.forget(id);
+      router.dismissAll();
+    } catch (e) {
+      haptic.error();
+      Alert.alert(t('deviceSettings.remove'), t(`cloud.errors.${cloudErrorText(e)}`));
     }
   };
 
@@ -111,10 +132,12 @@ export default function DeviceSettings() {
 
   return (
     <Screen footer={online && data ? <Button title={t('common.save')} onPress={() => void save()} loading={saving} /> : undefined}>
-      {!online ? <Notice text={remote ? t('deviceSettings.remoteOnly') : t('device.offlineBody')} /> : null}
+      {!online ? <Notice text={!device.paired ? t('deviceSettings.notPaired') : remote ? t('deviceSettings.remoteOnly') : t('device.offlineBody')} /> : null}
       {message ? <Notice tone={message.tone} text={message.text} /> : null}
 
-      {data ? (
+      <DevicePlace value={{ roomId: device.roomId, icon: device.icon, favorite: device.favorite }} onChange={savePlace} />
+
+      {online && data ? (
         <>
           <Section title={t('deviceSettings.general')}>
             <Field label={t('added.deviceName')} value={name} onChangeText={setName} />
@@ -201,32 +224,37 @@ export default function DeviceSettings() {
         </>
       ) : null}
 
-      <Section title={t('deviceSettings.wifi')}>
+      {online ? (
+        <Section title={t('deviceSettings.wifi')}>
+          <Group>
+            <ListRow
+              title={t('deviceSettings.changeWifi')}
+              subtitle={t('deviceSettings.changeWifiBody')}
+              onPress={() =>
+                confirm(t('deviceSettings.changeWifi'), t('deviceSettings.changeWifiBody'), () =>
+                  deviceManager.request(id, 'provision', { mode: 'softap' }).then(() => {
+                    haptic.success();
+                    // The device is in AP mode now; AP mode is protected by its setup code.
+                    router.push({ pathname: '/add/code', params: { id, next: 'ap' } });
+                  }, fail),
+                )
+              }
+            />
+            <ListRow
+              title={t('deviceSettings.restart')}
+              onPress={() => confirm(t('deviceSettings.restart'), device.name, () => deviceManager.request(id, 'restart').then(() => haptic.success(), fail))}
+            />
+          </Group>
+        </Section>
+      ) : null}
+
+      <Section>
         <Group>
-          <ListRow
-            title={t('deviceSettings.changeWifi')}
-            subtitle={t('deviceSettings.changeWifiBody')}
-            onPress={() =>
-              confirm(t('deviceSettings.changeWifi'), t('deviceSettings.changeWifiBody'), () =>
-                deviceManager.request(id, 'provision', { mode: 'softap' }).then(() => {
-                  haptic.success();
-                  router.push('/add');
-                }, fail),
-              )
-            }
-          />
-          <ListRow
-            title={t('deviceSettings.restart')}
-            onPress={() => confirm(t('deviceSettings.restart'), device.name, () => deviceManager.request(id, 'restart').then(() => haptic.success(), fail))}
-          />
           <ListRow
             danger
             title={t('deviceSettings.remove')}
             onPress={() =>
-              confirm(t('deviceSettings.remove'), t('deviceSettings.removeConfirm', { name: device.name }), async () => {
-                await deviceManager.forget(id);
-                router.dismissAll();
-              })
+              confirm(t('deviceSettings.remove'), t(device.account ? 'deviceSettings.removeConfirm' : 'deviceSettings.removeLocalConfirm', { name: device.name }), () => void remove())
             }
           />
         </Group>

@@ -36,7 +36,8 @@ export default function Discovery() {
     return () => abort.current?.abort();
   }, [run]);
 
-  const open = (f: Found) => router.push({ pathname: '/add', params: { id: f.info.deviceId, host: f.host } });
+  // A device already on this Wi-Fi: pairing it needs its setup code.
+  const open = (f: Found) => router.push({ pathname: '/add/code', params: { id: f.info.deviceId, host: f.host } });
 
   return (
     <Screen>
@@ -52,7 +53,7 @@ export default function Discovery() {
       {found.length > 0 ? (
         <Section>
           {found.map((f, i) => {
-            const mine = !!devices[f.info.deviceId];
+            const mine = !!devices[f.info.deviceId]?.paired;
             const open_ = !f.info.claimed || f.info.pairing;
             return (
               <Animated.View key={f.info.deviceId} entering={FadeInDown.delay(i * 40).springify()}>
@@ -80,7 +81,7 @@ export default function Discovery() {
               </Animated.View>
             );
           })}
-          {found.some((f) => !devices[f.info.deviceId] && (!f.info.claimed || f.info.pairing)) ? <Notice text={t('discovery.needCode')} /> : null}
+          {found.some((f) => !devices[f.info.deviceId]?.paired && (!f.info.claimed || f.info.pairing)) ? <Notice text={t('discovery.needCode')} /> : null}
         </Section>
       ) : null}
       <View style={{ marginTop: space.xl }}>

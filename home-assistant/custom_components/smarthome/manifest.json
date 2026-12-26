@@ -1,0 +1,11 @@
+{
+  "domain": "smarthome",
+  "name": "Smart Home",
+  "codeowners": ["@ashrafatshy7"],
+  "config_flow": true,
+  "documentation": "https://github.com/ashrafatshy7/ha-smarthome",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/ashrafatshy7/ha-smarthome/issues",
+  "version": "0.1.0"
+}

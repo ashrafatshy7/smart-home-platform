@@ -1,7 +1,8 @@
 # Smart Home app (Expo, iOS / Android / iPad)
 
-Sets up and controls the ESP32-C6 shutter controllers on the local network. No cloud,
-no Home Assistant, no Tuya. Protocol and security design: [`../docs/PROTOCOL.md`](../docs/PROTOCOL.md).
+Sets up and controls the ESP32-C6 shutter controllers: directly at home (also without
+internet), and from anywhere through the user's account on [our server](../server/README.md).
+Protocol and security design: [`../esp32c6/docs/PROTOCOL.md`](../esp32c6/docs/PROTOCOL.md).
 
 - Expo SDK 58, React Native 0.88, TypeScript, Expo Router (routes in `src/app/`)
 - **Development build required** (custom native code); Expo Go cannot run the setup flows
@@ -11,20 +12,23 @@ no Home Assistant, no Tuya. Protocol and security design: [`../docs/PROTOCOL.md`
 
 | Route | Screen |
 |---|---|
+| `sign-in` | Sign in, or create an account. The first screen; signed in once, the app also starts offline |
+| `account` | E-mail, connection to the server, change password, sign out, delete account |
 | `(tabs)/index` | Home: greeting, connection summary, all-shutters group control, favorites, rooms |
 | `(tabs)/rooms` | Rooms: create / rename / delete, per-room group control |
 | `(tabs)/devices` | All Devices (with search) |
-| `(tabs)/settings` | App Settings: theme, language, haptics, phone name, EZ→AP fallback |
-| `add/index` | Add Device: type the device ID and setup code, choose EZ / AP / already on Wi-Fi |
+| `(tabs)/settings` | App Settings: account, theme, language, haptics, phone name, EZ→AP fallback |
+| `add/index` | Add Device, EZ mode by default: type only the Wi-Fi name and password (no device ID, no setup code); links to AP mode and to devices already on the Wi-Fi |
+| `add/code` | Device ID + setup code, only for AP mode (backup) and for a device already on the Wi-Fi |
 | `add/discover` | Discovery: devices on this network (mDNS + subnet probe) |
 | `add/wifi` | Wi-Fi Config: network name (read from the phone) and password |
 | `add/ez` | SmartConfig (EZ mode) setup instructions |
 | `add/ap` | SoftAP (AP mode) setup instructions |
-| `add/progress` | Pairing Progress: real stages, errors with the next step, EZ→AP fallback |
+| `add/progress` | Pairing Progress: real stages up to joining the account, errors with the next step, EZ→AP fallback |
 | `add/done` | Device Added: name, room, icon, shutter names, favorite |
 | `device/[id]` | Device Details: live shutters, status, network, firmware, identify |
 | `device/[id]/shutter/[ch]` | Shutter Control: drag the window to a position, open / stop / close, presets |
-| `device/[id]/settings` | Device Settings: names, travel times, calibration, LED, paired phones, pairing window, Wi-Fi change, restart, remove |
+| `device/[id]/settings` | Device Settings: room, icon, favorite (from anywhere); at home names, travel times, calibration, LED, paired phones, pairing window, Wi-Fi change, restart, remove |
 
 ## Code layout
 
@@ -36,12 +40,39 @@ src/lib/protocol/                MACs and frames, HTTP info + claim, authenticat
 src/lib/discovery/               mDNS (native) + subnet probe, locate a device by ID
 src/lib/provisioning/flow.ts     EZ / AP / claim-only flows as verified stages (platform services injected)
 src/lib/provisioning/adapters.ts the real platform services (ESPTouch, ESP provisioning, hotspot, claim, session)
-src/lib/net/                     connection manager (reconnect with backoff, live state), transport interface
-src/state/                       zustand stores: app (persisted, no secrets), pairing (memory only), secure (Keychain/Keystore)
+src/lib/cloud/client.ts          the server's API: sign-in, tokens (renewed by themselves), devices, rooms, commands
+src/lib/cloud/hub.ts             the live connection: every change on every phone
+src/lib/cloud/join.ts            adds a controller to the account
+src/lib/cloud/account.ts         sign in / out, rooms, room and icon of a device
+src/lib/net/manager.ts           reaches every device: directly at home, otherwise through the server
+src/state/                       zustand stores: app (persisted, no secrets), session, pairing (memory only), secure (Keychain/Keystore)
 src/i18n/                        en, he, ar
 modules/smarthome-native/        local Expo module (Swift + Kotlin): ESPTouch V2, mDNS browse, iOS hotspot join, Android unbind
 plugins/withSmarthome.js         entitlements, Info.plist and Android permissions
 ```
+
+## The server's address
+
+One line per environment, `EXPO_PUBLIC_API_URL`:
+
+| File | Used by |
+|---|---|
+| `.env.development` | `npm start` and debug builds |
+| `.env.production` | release builds. Empty until the production server exists: the app then says so |
+
+It is an address, not a secret, and it is readable in the app: never put a password there.
+Release builds accept https only. After changing it, restart `npm start` with `--clear`.
+
+## Accounts
+
+- Adding a device: the app asks the server for a one-time token for exactly this controller
+  and gives it to the controller over the authenticated session at home. The controller
+  fetches its MQTT login from the server by itself; it never passes the phone.
+- Devices, rooms, icons and names belong to the account and are the same on all its phones.
+  Changes to them need internet; opening and closing shutters at home does not.
+- A phone that is only signed in controls the shutters through the server. To control them
+  directly at home and change the controller's settings, pair it as well (Add Device).
+- Signing in with another account removes the previous account's devices and keys from the phone.
 
 ## Run it
 
@@ -82,7 +113,7 @@ Added by `plugins/withSmarthome.js`, `expo-location` and the ESP provisioning pl
 |---|---|---|
 | `com.apple.developer.networking.HotspotConfiguration` | join the device's protected AP (`NEHotspotConfiguration`) | enable the *Hotspot* capability for the App ID |
 | `com.apple.developer.networking.wifi-info` | read the current Wi-Fi name to prefill it | enable *Access Wi-Fi Information* for the App ID |
-| `com.apple.developer.networking.multicast` | ESPTouch V2 sends UDP broadcast/multicast | **must be requested from Apple** ([form](https://developer.apple.com/contact/request/networking-multicast)); off by default |
+| `com.apple.developer.networking.multicast` | ESPTouch V2 sends UDP broadcast/multicast | approved by Apple for this team (2026-12); on. Another team must [request it](https://developer.apple.com/contact/request/networking-multicast) first |
 | `NSLocalNetworkUsageDescription` | local network access (discovery, control, ESPTouch) | user prompt |
 | `NSBonjourServices` `_smarthome._tcp`, `_http._tcp` | mDNS discovery | none |
 | `NSLocationWhenInUseUsageDescription` | iOS returns the Wi-Fi name only with location permission | user prompt |
@@ -91,7 +122,9 @@ Added by `plugins/withSmarthome.js`, `expo-location` and the ESP provisioning pl
 
 **Signing.** `app.json` signs with a paid team (`ios.appleTeamId`), which can use Hotspot Configuration and Access Wi-Fi Information. A free (personal) team cannot: set `"personalTeam": true` for `./plugins/withSmarthome` and run prebuild again to leave both out. AP mode then shows the device's network name and password: join it in Settings → Wi-Fi, come back and tap Retry (the app checks it is really on that device's AP before continuing), and type the home Wi-Fi name by hand. `ios.appleTeamId` and `ios.bundleIdentifier` in `app.json` are set for the developer's own team.
 
-**EZ mode on iOS needs the multicast entitlement.** Once Apple approved it for your team, set `"multicast": true` for `./plugins/withSmarthome` in `app.json` and run prebuild again. Without it, iOS 14.5+ blocks the ESPTouch broadcast: the app's EZ attempt times out and offers AP mode, which works without any special approval.
+**EZ mode needs no code** (the app's random session bytes prove the pairing, docs/PROTOCOL.md §3), but its broadcast is not encrypted: the Wi-Fi password can be decoded by someone recording the radio during setup. AP mode with the setup code is the protected alternative.
+
+**EZ mode on iOS needs the multicast entitlement.** It is on (`"multicast": true` for `./plugins/withSmarthome` in `app.json`) and must be in the signed build: run prebuild after changing it. When building with a team that has no approval, set it to `false`: the first Add Device screen then says so and offers AP mode, which works without any special approval.
 
 ## Android: permissions
 
@@ -117,19 +150,22 @@ phone returns to its normal Wi-Fi. On iOS the app joins with `NEHotspotConfigura
 
 | What | Where |
 |---|---|
-| This app's client ID, one key per paired device | Keychain / Keystore (`expo-secure-store`, this device only) |
+| This app's client ID, one key per paired device, the account's e-mail and tokens | Keychain / Keystore (`expo-secure-store`, this device only) |
 | Devices (ID, name, last address, room, icon, favorite), rooms, settings | AsyncStorage, no secrets |
 | Wi-Fi password, setup code | memory only, during setup; dropped when the device is added or setup is cancelled |
+| Account password | never stored |
 
-Removing a device asks it to delete this app's key, then deletes the local key.
+Removing a device takes it out of the account (and so off every phone), asks it to delete
+this app's key, then deletes the local key.
 
 ## Tests
 
 `npm test` (Jest) covers: HMAC (RFC 4231), the setup-code derivations and all
-protocol MACs against `docs/protocol-test-vectors.json` (the firmware's tests use the same
+protocol MACs against `esp32c6/docs/protocol-test-vectors.json` (the firmware's tests use the same
 file), the WebSocket handshake and framing against a scripted device (mutual
 authentication, wrong device, forged frames, replays, timeouts), the claim exchange with
 a mocked device (including a device that cannot prove the code), the EZ / AP / claim
 flows with fake platform services (stage order, EZ timeout → AP fallback, AP cleanup on
-failure, error mapping, cancel), the subnet probe, UTF-8 name limits and the reconnect
-backoff. What needs a phone and a device is listed in `../docs/HARDWARE_TEST_CHECKLIST.md`.
+failure, error mapping, cancel), the account (token renewal, live connection, joining and
+its failures, merging with what the phone knows), the texts in every language, the subnet probe, UTF-8 name limits and the reconnect
+backoff. What needs a phone and a device is listed in `../esp32c6/docs/HARDWARE_TEST_CHECKLIST.md`.

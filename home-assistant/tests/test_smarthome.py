@@ -210,6 +210,30 @@ async def test_devices_join_and_leave(hass: HomeAssistant, server: FakeServer, e
     assert state(hass, ONE) == "open"
 
 
+async def test_new_name_and_firmware(hass: HomeAssistant, server: FakeServer, entry: ConfigEntry) -> None:
+    """A rename in the app and a firmware update show without a restart. The user's own name stays."""
+    registry = dr.async_get(hass)
+
+    def shown() -> dr.DeviceEntry:
+        (found,) = dr.async_entries_for_config_entry(registry, entry.entry_id)
+        return found
+
+    before = shown()
+    assert (before.name, before.sw_version) == ("Living room", "3.3.0")
+    server.devices = [device(name="Living room 2", firmware="3.4.0")]
+    await server.send({"type": "changed"})
+    await eventually(lambda: shown().sw_version == "3.4.0")
+    assert (shown().id, shown().name) == (before.id, "Living room 2")
+    await hass.async_block_till_done()
+    assert hass.states.get(ONE).name == "Living room 2 Shutter 1"  # the entity ID stays
+
+    registry.async_update_device(before.id, name_by_user="Salon")
+    server.devices = [device(name="Living room 3", firmware="3.4.1")]
+    await server.send({"type": "changed"})
+    await eventually(lambda: shown().sw_version == "3.4.1")
+    assert (shown().name_by_user, shown().name) == ("Salon", "Living room 3")
+
+
 async def test_server_restarts(hass: HomeAssistant, server: FakeServer, entry: ConfigEntry) -> None:
     """Unavailable while it is down; afterwards everything is read again."""
     server.down = True

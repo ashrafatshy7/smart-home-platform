@@ -42,12 +42,19 @@ class SmartHomeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="cannot_connect") from err
 
     async def _async_read(self) -> dict[str, Device]:
-        """Read all devices, and forget those that left the account."""
+        """Read all devices. Forget those that left the account; follow new names and firmware."""
         devices = await self.client.async_devices()
         registry = dr.async_get(self.hass)
         for known in dr.async_entries_for_config_entry(registry, self.config_entry.entry_id):
-            if not any(domain == DOMAIN and device_id in devices for domain, device_id in known.identifiers):
+            device = next(
+                (devices[key] for domain, key in known.identifiers if domain == DOMAIN and key in devices), None
+            )
+            if device is None:
                 registry.async_remove_device(known.id)
+            else:
+                # The entities describe their device only once, when they are added.
+                # A name that the user gave it in Home Assistant is kept and still wins.
+                registry.async_update_device(known.id, name=device.name, sw_version=device.firmware or None)
         return devices
 
     async def async_listen(self) -> None:

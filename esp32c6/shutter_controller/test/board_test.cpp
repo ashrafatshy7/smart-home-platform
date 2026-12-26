@@ -144,6 +144,13 @@ static void setKnown(Board& x, float p0, float p1 = 0) {
   x.c->calibrate(1, p1);
 }
 
+// How often the log has this text.
+static int logged(const char* text) {
+  int n = 0;
+  for (const char* p = gLog.c_str(); (p = strstr(p, text)); p += strlen(text)) ++n;
+  return n;
+}
+
 static void testUnknownWiring() {
   printf("Unknown wiring: no relay pin is touched\n");
   Preferences::store().clear();
@@ -153,9 +160,21 @@ static void testUnknownWiring() {
   store.load(cfg);
   ShutterController c;
   c.begin(cfg, store);
+  gLog = "";
   CHECK(!c.command(0, Open, 0, CommandSource::App));
+  CHECK(logged("1: ignored open, the wiring is not confirmed") == 1);
   for (int i = 0; i < 10; ++i) { gNowMs += 500; c.loop(gNowMs); }
   for (const ShutterConfig& s : cfg.shutters) CHECK(gPin[s.relay.upPin] == 7 && gPin[s.relay.downPin] == 7);
+
+  // Another reason has its own message: a relay pin that is not set.
+  Board::flashNew();
+  store.load(cfg);
+  cfg.shutters[0].relay.downPin = kNoPin;
+  ShutterController noPin;
+  noPin.begin(cfg, store);
+  gLog = "";
+  CHECK(!noPin.command(0, Open, 0, CommandSource::App));
+  CHECK(logged("1: ignored open, a relay pin is not set") == 1 && logged("not confirmed") == 0);
 }
 
 static void testFactoryReset() {
@@ -482,6 +501,57 @@ static void testStopHeld() {
   CHECK(x.off(0));
 }
 
+static void testStopOnce() {
+  printf("A STOP button sends one stop, also as part of both STOP buttons\n");
+  Board::flashNew();
+  Board x;
+  setKnown(x, 50, 50);
+  const ShutterButtons& k0 = x.cfg.shutters[0].buttons;
+  const ShutterButtons& k1 = x.cfg.shutters[1].buttons;
+  x.cmd(0, Open);
+  x.cmd(1, Close);
+  x.run(1000);
+  gLog = "";
+  uint32_t n = x.c->stopCount(0);
+  x.press(k0.stop);
+  x.run(300);
+  CHECK(x.off(0) && x.down(1));
+  CHECK(logged("1: stop (button)") == 1 && logged("2: stop") == 0 && x.c->stopCount(0) == n + 1);
+  x.press(k0.stop, false);
+  x.run(100);
+  x.press(k0.stop);  // the next press counts again
+  x.run(100);
+  CHECK(logged("1: stop (button)") == 2);
+  x.press(k0.stop, false);
+  x.run(700);
+
+  for (uint32_t gap : {0u, 200u}) {  // together, and one after the other
+    setKnown(x, 50, 50);
+    CHECK(x.cmd(0, Open) && x.cmd(1, Open));
+    x.run(1000);
+    CHECK(x.up(0) && x.up(1));
+    gLog = "";
+    x.press(k0.stop);
+    x.run(gap);
+    x.press(k1.stop);
+    x.run(300);
+    CHECK(x.off(0) && x.off(1));
+    CHECK(logged("1: stop (button)") == 1 && logged("2: stop (button)") == 1 && logged("Both STOP buttons") == 1);
+    x.press(k0.stop, false);
+    x.press(k1.stop, false);
+    x.run(700);
+  }
+
+  // UP and DOWN hold the shutter already: a STOP press still counts.
+  x.press(k0.up);
+  x.press(k0.down);
+  x.run(100);
+  n = x.c->stopCount(0);
+  x.press(k0.stop);
+  x.run(100);
+  CHECK(x.off(0) && x.c->stopCount(0) == n + 1);
+}
+
 static void testUpAndDown() {
   printf("UP and DOWN together: stop until both are released\n");
   Board::flashNew();
@@ -658,6 +728,7 @@ int main() {
   testTravelChange();
   testNotANumber();
   testStopHeld();
+  testStopOnce();
   testUpAndDown();
   testLongPress();
   testLearn();

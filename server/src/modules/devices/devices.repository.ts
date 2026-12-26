@@ -85,7 +85,7 @@ export async function setOwner(
 // Only for a device that belongs to somebody, and never an older state over a
 // newer one. undefined: nothing was stored.
 export async function saveState(q: Queryable, id: string, r: { online?: boolean; rev?: number; state?: unknown }) {
-  const { rows } = await q.query<{ ownerId: string; online: boolean; state: unknown }>(
+  const { rows } = await q.query<{ ownerId: string; firmware: string; online: boolean; state: unknown }>(
     `INSERT INTO device_state AS s (device_id, online, rev, state)
      SELECT id, coalesce($2, false), coalesce($3, -1), $4::jsonb FROM devices WHERE id = $1 AND owner_id IS NOT NULL
      ON CONFLICT (device_id) DO UPDATE SET
@@ -94,10 +94,15 @@ export async function saveState(q: Queryable, id: string, r: { online?: boolean;
        state = coalesce($4::jsonb, s.state),
        updated_at = now()
      WHERE $3::bigint IS NULL OR $3 > s.rev
-     RETURNING s.online, s.state, (SELECT owner_id FROM devices WHERE id = $1) AS "ownerId"`,
+     RETURNING s.online, s.state, (SELECT owner_id FROM devices WHERE id = $1) AS "ownerId",
+       (SELECT firmware FROM devices WHERE id = $1) AS firmware`,
     [id, r.online ?? null, r.rev ?? null, r.state === undefined ? null : JSON.stringify(r.state)],
   );
   return rows[0];
+}
+
+export async function setFirmware(q: Queryable, id: string, firmware: string) {
+  await q.query('UPDATE devices SET firmware = $2 WHERE id = $1 AND owner_id IS NOT NULL', [id, firmware]);
 }
 
 export async function deleteState(q: Queryable, ids: string[]) {

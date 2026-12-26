@@ -71,6 +71,11 @@ export class DevicesService {
   // Stores what a device reports and passes it on to its owner's phones.
   async report({ deviceId, ...r }: Report) {
     const saved = await devices.saveState(this.db, deviceId, r);
-    if (saved) this.live.send(saved.ownerId, { deviceId, online: saved.online, state: saved.state });
+    if (!saved) return;
+    this.live.send(saved.ownerId, { deviceId, online: saved.online, state: saved.state });
+    // After an update the device itself says which version it runs now.
+    if (!('firmware' in r) || !r.firmware || r.firmware === saved.firmware) return;
+    await devices.setFirmware(this.db, deviceId, r.firmware);
+    this.live.changed(saved.ownerId);
   }
 }

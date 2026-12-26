@@ -103,6 +103,34 @@ describe('one account, two phones, one controller', () => {
     expect(await position()).toBe(61);
   });
 
+  it('knows the new version after a firmware update, and tells the phones once', async () => {
+    const p = await t.phone('firmware@example.org');
+    const d = await t.device().join(p);
+    const live = await p.live();
+    const firmware = async () => (await p.call('GET', `/v1/devices/${d.id}`)).body.firmware;
+    const told = () => live.messages.filter((m) => m.type === 'changed').length;
+    const reported = (position: number) =>
+      waitFor(`position ${position}`, () => live.messages.some((m) => m.deviceId === d.id && m.state?.channels[0].position === position));
+    await d.report(10);
+    await reported(10);
+    expect([await firmware(), told()]).toEqual(['3.2.0', 0]);
+
+    d.firmware = '3.3.0';
+    await d.report(20, 1000);
+    await waitFor('told', () => told() === 1);
+    expect(await firmware()).toBe('3.3.0');
+    await d.report(30, 1001); // the same version again is no news
+    await reported(30);
+
+    d.firmware = '3.2.0';
+    await d.report(40, 999); // an old message
+    d.firmware = 'x'.repeat(21); // not a version, but the shutters still count
+    await d.report(50, 1002);
+    await reported(50);
+    await sleep(200);
+    expect([await firmware(), told()]).toEqual(['3.3.0', 1]);
+  });
+
   it('adds the same device again after a factory reset, and keeps its name', async () => {
     const p = await t.phone('again@example.org');
     const d = await t.device().join(p);

@@ -67,12 +67,13 @@ void ButtonManager::loop(uint32_t nowMs) {
     changed[i] = debounce(buttons_[i], nowMs);
     if (!buttons_[i].input.stable()) buttons_[i].live = true;
   }
+  bool stopped[kShutterCount] = {};  // setHeld() sent the STOP in this pass
   for (uint8_t i = 0; i < kShutterCount; ++i) {
     const bool up = directionHeld(i, ShutterAction::Open);
     const bool down = directionHeld(i, ShutterAction::Close);
     if (up && down && !conflict_[i]) SC_LOGI(kTag, "UP and DOWN of shutter %u together: stopped", i + 1);
     conflict_[i] = (up && down) || (conflict_[i] && (up || down));
-    controller_->setHeld(i, stopHeld(i) || conflict_[i]);
+    stopped[i] = controller_->setHeld(i, stopHeld(i) || conflict_[i]);
   }
 
   // STOP presses first, so a STOP pressed in the same pass as UP / DOWN wins.
@@ -91,6 +92,7 @@ void ButtonManager::loop(uint32_t nowMs) {
                   stopHeld(b.shutter) ? "STOP" : "UP and DOWN", b.shutter + 1);
           continue;
         }
+        if (b.action == ShutterAction::Stop && stopped[b.shutter]) continue;  // not a second time
         controller_->command(b.shutter, b.action, 0, CommandSource::Button);
       } else if (b.input.stable() && longPressAll_ && !b.longDone && elapsedMs(nowMs, b.pressedMs) >= longPressMs_) {
         b.longDone = true;
@@ -108,7 +110,7 @@ void ButtonManager::loop(uint32_t nowMs) {
     const StopGesture::Event e = gesture_.update(stopHeld(0), stopHeld(1), nowMs);
     switch (e) {
       case StopGesture::Event::BothPressed:
-        controller_->command(kAllShutters, ShutterAction::Stop, 0, CommandSource::Button);
+        // Each STOP stopped its own shutter when it was pressed, and still holds it.
         SC_LOGI(kTag, "Both STOP buttons: all shutters stopped (release after 5 s = EZ mode, hold 10 s = AP mode)");
         break;
       case StopGesture::Event::SmartConfigReady:

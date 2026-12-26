@@ -120,6 +120,7 @@ export class Device {
   readonly commands: { topic: string; action: string; position?: number; id: string }[] = [];
   mqtt!: { url: string; clientId: string; username: string; password: string; baseTopic: string };
   client?: MqttClient;
+  firmware = '3.2.0';
   private rev = 100;
 
   constructor(
@@ -137,7 +138,7 @@ export class Device {
   }
 
   bind(bindToken: string, extra: object = {}) {
-    return this.api('POST', '/v1/bind', { deviceId: this.id, deviceKey: this.key, bindToken, name: 'Salon', firmware: '3.2.0', ...extra });
+    return this.api('POST', '/v1/bind', { deviceId: this.id, deviceKey: this.key, bindToken, name: 'Salon', firmware: this.firmware, ...extra });
   }
 
   options(more: IClientOptions = {}): IClientOptions {
@@ -165,7 +166,7 @@ export class Device {
 
   async report(position: number, rev = ++this.rev) {
     const channels = [1, 2].map((ch) => ({ ch, name: `Shutter ${ch}`, cap: 'cover', state: 'stopped', position, estimated: true, motion: 'idle', source: 'app' }));
-    const m = { rev, device: this.id, type: 'dual_shutter', fw: '3.2.0', channels };
+    const m = { rev, device: this.id, type: 'dual_shutter', fw: this.firmware, channels };
     await this.client!.publishAsync(`${this.mqtt.baseTopic}/state`, JSON.stringify(m), { qos: 1, retain: true });
   }
 }

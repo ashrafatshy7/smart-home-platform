@@ -41,8 +41,9 @@ class ShutterController : public RfCodeListener {
   bool command(uint8_t index, ShutterAction action, float position, CommandSource source,
                uint8_t except = kAllShutters);
   void calibrate(uint8_t index, float position);
-  // The shutter's own buttons keep it from moving (STOP held, or UP + DOWN).
-  void setHeld(uint8_t index, bool held);
+  // The shutter's own buttons keep it from moving (STOP held, or UP + DOWN). Stops it
+  // when that begins, and returns true for that call only.
+  bool setHeld(uint8_t index, bool held);
   // Counts every STOP of this shutter, whatever its source.
   uint32_t stopCount(uint8_t index) const { return index < kShutterCount ? stops_[index] : 0; }
   // Before a restart or a firmware upload: stops everything, saves the positions

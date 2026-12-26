@@ -94,7 +94,10 @@ bool ShutterController::command(uint8_t index, ShutterAction action, float posit
   }
   if (index >= kShutterCount) return false;
   if (!relaysOk_[index]) {
-    SC_LOGW(kTag, "%u: ignored %s, the relays are not configured", index + 1, toString(action));
+    const RelayConfig& r = cfg_->shutters[index].relay;
+    SC_LOGW(kTag, "%u: ignored %s, %s", index + 1, toString(action),
+            r.upPin == kNoPin || r.downPin == kNoPin ? "a relay pin is not set"
+                                                     : "the wiring is not confirmed (serial: wiring)");
     return false;
   }
   if (action == ShutterAction::Stop) {
@@ -287,10 +290,11 @@ void ShutterController::finishLearn(const char* message) {
 
 // ------------------------------------------------------------ safety
 
-void ShutterController::setHeld(uint8_t index, bool held) {
-  if (index >= kShutterCount || held_[index] == held) return;
+bool ShutterController::setHeld(uint8_t index, bool held) {
+  if (index >= kShutterCount || held_[index] == held) return false;
   held_[index] = held;
   if (held) command(index, ShutterAction::Stop, 0, CommandSource::Button);
+  return held;
 }
 
 void ShutterController::halt(const char* why) {

@@ -6,12 +6,16 @@ import { z } from 'zod';
 import type { Config } from '../config/config.js';
 import { baseTopic, parseTopic, setTopic } from './topics.js';
 
-const stateMessage = z.object({ rev: z.number().int().nonnegative(), channels: z.array(z.record(z.string(), z.unknown())).max(8) });
+const stateMessage = z.object({
+  rev: z.number().int().nonnegative(),
+  channels: z.array(z.record(z.string(), z.unknown())).max(8),
+  fw: z.string().min(1).max(20).optional().catch(undefined), // a strange version does not hold up the shutters
+});
 
 // A device says that it is (not) connected, or what its shutters do.
 export type Report =
   | { deviceId: string; online: boolean }
-  | { deviceId: string; rev: number; state: { channels: Record<string, unknown>[] } };
+  | { deviceId: string; rev: number; state: { channels: Record<string, unknown>[] }; firmware?: string };
 export type Action = { action: 'open' | 'close' | 'stop' } | { action: 'position'; position: number };
 
 export class Bus {
@@ -69,8 +73,8 @@ function parseReport(topic: string, payload: Buffer): Report | null {
   if (!t || payload.length === 0 || payload.length > 8192) return null;
   if (t.what === 'status') return { deviceId: t.deviceId, online: payload.toString() === 'online' };
   try {
-    const { rev, channels } = stateMessage.parse(JSON.parse(payload.toString()));
-    return { deviceId: t.deviceId, rev, state: { channels } };
+    const { rev, channels, fw } = stateMessage.parse(JSON.parse(payload.toString()));
+    return { deviceId: t.deviceId, rev, state: { channels }, firmware: fw };
   } catch {
     return null;
   }

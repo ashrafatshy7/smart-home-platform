@@ -7,6 +7,7 @@ import type { Config } from '../config/config.js';
 import { ApiError } from '../shared/errors.js';
 import { channelNumber, MAX_CHANNELS } from '../shared/schemas.js';
 import { CommandTracker } from './commandTracker.js';
+import { reconnectAtOnce, reconnectOptions } from './reconnect.js';
 import { ReportQueue } from './reportQueue.js';
 import { baseTopic, type Kind, parseTopic, setTopic } from './topics.js';
 
@@ -49,8 +50,10 @@ export class Bus {
       ca: this.c.mqttCa,
       rejectUnauthorized: true,
       queueQoSZero: false,
+      ...reconnectOptions,
     });
     this.client.on('error', (e) => console.error('mqtt:', e.message));
+    reconnectAtOnce(this.client);
     this.client.on('close', () => {
       const wasActive = this.active;
       this.active = false;

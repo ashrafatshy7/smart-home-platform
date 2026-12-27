@@ -2,6 +2,8 @@ import pg from 'pg';
 
 import { type Config, isLocalHost } from '../config/config.js';
 
+const REOPEN_MS = 1000;
+
 export type Database = pg.Pool;
 // What a repository needs: the database itself, or a transaction in it.
 export interface Queryable {
@@ -28,12 +30,33 @@ export function openDatabase(c: Config): Database {
     // after a quiet time every command had to wait for that.
     min: 1,
     // Finds out by itself when that connection was lost without a word (the
-    // router, a computer that slept). The pool drops it, and the next query opens a new one.
+    // router, a computer that slept). The pool drops it, and reopenAtOnce() opens a new one.
     keepAlive: true,
     keepAliveInitialDelayMillis: 10_000,
   });
   db.on('error', (e) => console.error('database:', e.message));
+  reopenAtOnce(db);
   return db;
+}
+
+// The pool itself opens a connection only when a query needs one. After a lost one
+// this tries at once, then every second, so the next command does not have to wait.
+export function reopenAtOnce(db: Pick<Database, 'on' | 'query' | 'ending'>) {
+  let trying = false;
+  const attempt = async () => {
+    if (db.ending) return;
+    try {
+      await db.query('SELECT 1');
+      trying = false;
+    } catch {
+      setTimeout(() => void attempt(), REOPEN_MS).unref();
+    }
+  };
+  db.on('error', () => {
+    if (trying) return;
+    trying = true;
+    void attempt();
+  });
 }
 
 // Everything in `fn` happens, or nothing.

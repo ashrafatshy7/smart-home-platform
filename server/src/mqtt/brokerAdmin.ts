@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import mqtt, { type MqttClient } from 'mqtt';
 
 import type { Config } from '../config/config.js';
+import { reconnectAtOnce, reconnectOptions } from './reconnect.js';
 import { baseTopic } from './topics.js';
 
 const CONTROL = '$CONTROL/dynamic-security/v1';
@@ -37,8 +38,10 @@ export class BrokerAdmin {
       ca: this.c.mqttCa,
       rejectUnauthorized: true,
       queueQoSZero: false,
+      ...reconnectOptions,
     });
     this.client.on('error', (e) => console.error('broker admin:', e.message));
+    reconnectAtOnce(this.client);
     this.client.on('message', (_t, payload) => {
       const { responses = [] } = JSON.parse(payload.toString()) as { responses?: Reply[] };
       for (const r of responses) {

@@ -12,7 +12,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import Device, SmartHomeAuthError, SmartHomeClient, SmartHomeError, parse_shutters
+from .api import Device, SmartHomeAuthError, SmartHomeClient, SmartHomeError, parse_channels
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -83,9 +83,10 @@ class SmartHomeCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 device_id = message.get("deviceId")
                 if not isinstance(device_id, str) or not (device := self.data.get(device_id)):
                     return
+                channels = parse_channels(message.get("state"))
                 updated = replace(
                     device,
                     online=message.get("online") is True,
-                    shutters=parse_shutters(message.get("state")) or device.shutters,
+                    channels=device.channels if channels is None else channels,
                 )
                 self.async_set_updated_data({**self.data, device_id: updated})

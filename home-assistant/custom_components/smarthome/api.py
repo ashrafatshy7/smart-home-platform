@@ -19,6 +19,7 @@ TIMEOUT_S = 15
 RENEW_BEFORE_S = 30
 SILENCE_S = 75  # the server says something at least every 30 s
 TOKEN_ENDED = 4401  # the close code of the live connection
+MAX_CHANNEL = 32  # the highest number a shutter or a light can have
 
 
 class SmartHomeError(Exception):
@@ -57,14 +58,26 @@ class Shutter:
 
 
 @dataclass(frozen=True, slots=True)
+class Light:
+    """One light of a controller. It shares the numbers with the shutters."""
+
+    channel: int
+    name: str
+    on: bool | None  # None unknown
+
+
+type Channel = Shutter | Light
+
+
+@dataclass(frozen=True, slots=True)
 class Device:
-    """One controller. No shutters: it has not reported anything yet."""
+    """One controller. No channels: it has none, or has not reported anything yet."""
 
     id: str
     name: str
     firmware: str
     online: bool
-    shutters: dict[int, Shutter]
+    channels: dict[int, Channel]  # by number, in the order of the controller
 
 
 def server_address(text: str) -> str:
@@ -79,24 +92,48 @@ def server_address(text: str) -> str:
     return str(url).rstrip("/")
 
 
-def parse_shutters(state: Any) -> dict[int, Shutter]:
-    """Read the shutters from a device's state. Everything is checked."""
-    channels = state.get("channels") if isinstance(state, dict) else None
-    shutters: dict[int, Shutter] = {}
-    for c in channels if isinstance(channels, list) else []:
-        if not isinstance(c, dict) or c.get("cap", "cover") != "cover":
+def parse_channels(state: Any) -> dict[int, Channel] | None:
+    """Read the shutters and lights from a device's state. Everything is checked.
+
+    They stay in the order in which the controller reports them. None: nothing was
+    reported. That is not the same as a controller that reports no channel.
+    """
+    reported = state.get("channels") if isinstance(state, dict) else None
+    if not isinstance(reported, list):
+        return None
+    channels: dict[int, Channel] = {}
+    for c in reported:
+        if not isinstance(c, dict):
             continue
-        channel, position = c.get("ch"), c.get("position")
-        if type(channel) is not int:
+        number = c.get("ch")
+        if type(number) is not int or not 1 <= number <= MAX_CHANNEL:
             continue
-        known = c.get("positionKnown") is not False and type(position) in (int, float)
-        shutters[channel] = Shutter(
-            channel=channel,
-            name=str(c.get("name") or f"Shutter {channel}")[:64],
-            position=round(min(100, max(0, position))) if known else None,
-            motion=str(c.get("motion")),
-        )
-    return shutters
+        match c.get("cap", "cover"):  # old firmware has only shutters and does not say so
+            case "cover":
+                channels[number] = _parse_shutter(number, c)
+            case "onoff":
+                channels[number] = _parse_light(number, c)
+    return channels
+
+
+def _parse_shutter(number: int, c: dict[str, Any]) -> Shutter:
+    position = c.get("position")
+    known = c.get("positionKnown") is not False and type(position) in (int, float)
+    return Shutter(
+        channel=number,
+        name=str(c.get("name") or f"Shutter {number}")[:64],
+        position=round(min(100, max(0, position))) if known else None,
+        motion=str(c.get("motion")),
+    )
+
+
+def _parse_light(number: int, c: dict[str, Any]) -> Light:
+    on = c.get("on")
+    return Light(
+        channel=number,
+        name=str(c.get("name") or f"Light {number}")[:64],
+        on=on if isinstance(on, bool) else None,
+    )
 
 
 def parse_device(d: Any) -> Device | None:
@@ -108,7 +145,7 @@ def parse_device(d: Any) -> Device | None:
         name=str(d.get("name") or d["id"])[:64],
         firmware=str(d.get("firmware") or "")[:32],
         online=d.get("online") is True,
-        shutters=parse_shutters(d.get("state")),
+        channels=parse_channels(d.get("state")) or {},
     )
 
 
@@ -201,9 +238,9 @@ class SmartHomeClient:
         return {d.id: d for d in map(parse_device, devices) if d}
 
     async def async_command(self, device_id: str, channel: int, action: str, position: int | None = None) -> None:
-        """Move or stop one shutter.
+        """Move or stop one shutter, or switch one light.
 
-        Not sent again after a lost connection: a shutter must not move later,
+        Not sent again after a lost connection: nothing must move or go on later,
         when nobody expects it.
         """
         body: dict[str, Any] = {"channel": channel, "action": action}

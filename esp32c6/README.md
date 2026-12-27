@@ -1,16 +1,16 @@
-# ESP32-C6 two-shutter controller
+# ESP32-C6 Smart Home controller
 
-Firmware in C++17 for an ESP32-C6 that drives two roller-shutter motors through relays, plus a companion mobile app. Shutters can be controlled from the app, Home Assistant (MQTT discovery), physical buttons, and the original 433 MHz remotes.
+Firmware in C++17 for an ESP32-C6 that drives roller shutters (two relays per motor) and lights (one relay each), any number and mix of them. They are controlled from the mobile app, the server, Home Assistant and physical buttons; the shutters also from their original 433 MHz remotes.
 
 Highlights:
 - **RF:** reverse-engineered the remotes' 64-bit fixed-code protocol and wrote an encoder/decoder with microsecond timing.
 - **Security:** authenticated local protocol (HMAC-SHA256) with per-device secrets derived from a setup code; Wi-Fi provisioning state machine (ESPTouch V2 and SoftAP).
 - **Testing:** 7 host-side unit test suites built with `-Wall -Wextra -Werror` and hardware shims. Firmware, app and a Python reference all check against shared test vectors.
-- **Structure:** modules for RF, input, shutter motion, networking, identity, config and UI under `shutter_controller/src/`.
+- **Structure:** modules for RF, input, shutter motion, lights, networking, identity, config and UI under `smart_home_controller/src/`.
 
 | Part | Directory | Start here |
 |---|---|---|
-| Firmware (Arduino, ESP32 core 4.0.0) | `shutter_controller/` | [`shutter_controller/README.md`](shutter_controller/README.md): build, flash, STOP gesture, LED, Home Assistant |
+| Firmware (Arduino, ESP32 core 4.0.0) | `smart_home_controller/` | [`smart_home_controller/README.md`](smart_home_controller/README.md): build, flash, pairing buttons, LED, Home Assistant |
 | Mobile app (Expo, iOS / Android / iPad) | `app/` | [`app/README.md`](app/README.md): development build, iOS entitlements, Android permissions |
 | Identity, provisioning and local protocol | `docs/` | [`docs/PROTOCOL.md`](docs/PROTOCOL.md), shared test vectors (`tools/gen_vectors.py`) |
 | What still needs a board and a phone | `docs/` | [`docs/HARDWARE_TEST_CHECKLIST.md`](docs/HARDWARE_TEST_CHECKLIST.md) |
@@ -19,18 +19,18 @@ Highlights:
 Quick checks (no hardware needed):
 
 ```bash
-arduino-cli compile --fqbn "esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=custom" shutter_controller
+arduino-cli compile --fqbn "esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=custom" smart_home_controller
 ```
 
 ```bash
-shutter_controller/test/run_tests.sh
+smart_home_controller/test/run_tests.sh
 ```
 
 ```bash
 cd app && npm install && npm run typecheck && npm test
 ```
 
-The sections below are the original handoff notes from the RF investigation.
+The sections below are the original handoff notes from the RF investigation, for the first board with two shutters.
 
 ## 1. Project goal
 
@@ -202,7 +202,7 @@ Typical receiver output for these remotes: HIGH about 250 / 540 µs, LOW about 3
 
 | Path | What |
 |---|---|
-| `shutter_controller/` | The firmware (see its README) |
+| `smart_home_controller/` | The firmware (see its README) |
 | `app/` | The mobile app (see its README) |
 | `docs/PROTOCOL.md`, `docs/protocol-test-vectors.json` | Protocol and the vectors both sides are tested against |
 | `docs/HARDWARE_TEST_CHECKLIST.md` | Tests that need the board and phones |

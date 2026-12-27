@@ -7,9 +7,10 @@ import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
-import { Button, Card, Chevron, EmptyState, Notice, Pill, Screen, Section, Text } from '../../components/ui';
+import { Button, Card, Chevron, DEVICE_ICONS, EmptyState, Notice, Pill, Screen, Section, Text } from '../../components/ui';
 import { discoverAll, type Found } from '../../lib/discovery/discovery';
-import { useApp } from '../../state/store';
+import { kindsOf } from '../../lib/protocol/types';
+import { defaultIcon, useApp } from '../../state/store';
 import { radius, space, useTheme } from '../../theme';
 
 export default function Discovery() {
@@ -60,7 +61,7 @@ export default function Discovery() {
                 <Card onPress={mine ? () => router.push(`/device/${f.info.deviceId}`) : open_ ? () => open(f) : undefined}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
                     <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-                      <MaterialCommunityIcons name="blinds" size={24} color={c.accent} />
+                      <MaterialCommunityIcons name={DEVICE_ICONS[defaultIcon(kindsOf(f.info.capabilities, null))]} size={24} color={c.accent} />
                     </View>
                     <View style={{ flex: 1, gap: 4 }}>
                       <Text variant="bodyStrong" numberOfLines={1}>

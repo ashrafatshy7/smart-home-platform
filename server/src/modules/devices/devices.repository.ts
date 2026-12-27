@@ -10,10 +10,10 @@ export type Device = {
   favorite: boolean;
   roomId: string | null;
   type: string;
-  channels: number;
+  channels: number; // the highest number in use
   firmware: string;
   online: boolean;
-  state: unknown;
+  state: { channels: Record<string, unknown>[] } | null; // as reported: the order is the one to show
   updatedAt: Date | null;
 };
 
@@ -84,10 +84,12 @@ export async function setOwner(
 
 // Only for a device that belongs to somebody, and never an older state over a
 // newer one. undefined: nothing was stored.
+// $3 needs its type at the first use: next to -1 it would become an integer, which is
+// too small for the revision of a device.
 export async function saveState(q: Queryable, id: string, r: { online?: boolean; rev?: number; state?: unknown }) {
-  const { rows } = await q.query<{ ownerId: string; firmware: string; online: boolean; state: unknown }>(
+  const { rows } = await q.query<{ ownerId: string; firmware: string; channels: number; online: boolean; state: unknown }>(
     `INSERT INTO device_state AS s (device_id, online, rev, state)
-     SELECT id, coalesce($2, false), coalesce($3, -1), $4::jsonb FROM devices WHERE id = $1 AND owner_id IS NOT NULL
+     SELECT id, coalesce($2, false), coalesce($3::bigint, -1), $4::jsonb FROM devices WHERE id = $1 AND owner_id IS NOT NULL
      ON CONFLICT (device_id) DO UPDATE SET
        online = coalesce($2, s.online),
        rev = coalesce($3, s.rev),
@@ -95,14 +97,15 @@ export async function saveState(q: Queryable, id: string, r: { online?: boolean;
        updated_at = now()
      WHERE $3::bigint IS NULL OR $3 > s.rev
      RETURNING s.online, s.state, (SELECT owner_id FROM devices WHERE id = $1) AS "ownerId",
-       (SELECT firmware FROM devices WHERE id = $1) AS firmware`,
+       (SELECT firmware FROM devices WHERE id = $1) AS firmware,
+       (SELECT channels FROM devices WHERE id = $1) AS channels`,
     [id, r.online ?? null, r.rev ?? null, r.state === undefined ? null : JSON.stringify(r.state)],
   );
   return rows[0];
 }
 
-export async function setFirmware(q: Queryable, id: string, firmware: string) {
-  await q.query('UPDATE devices SET firmware = $2 WHERE id = $1 AND owner_id IS NOT NULL', [id, firmware]);
+export async function setReported(q: Queryable, id: string, d: { firmware: string; channels: number }) {
+  await q.query('UPDATE devices SET firmware = $2, channels = $3 WHERE id = $1 AND owner_id IS NOT NULL', [id, d.firmware, d.channels]);
 }
 
 export async function deleteState(q: Queryable, ids: string[]) {

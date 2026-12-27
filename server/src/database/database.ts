@@ -20,7 +20,7 @@ export function openDatabase(c: Config): Database {
     ssl: plain ? false : { rejectUnauthorized: true, ca: c.databaseCa },
     max: 5, // a small Supabase project has few connections, shared with its own services
     // One connection always stays open. Opening one takes about half a second, and
-    // after a quiet time every command to a shutter had to wait for that.
+    // after a quiet time every command had to wait for that.
     min: 1,
     // Finds out by itself when that connection was lost without a word (the
     // router, a computer that slept). The pool drops it, and the next query opens a new one.

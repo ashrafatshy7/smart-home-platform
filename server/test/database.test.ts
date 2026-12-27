@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../src/config/config.js';
 import { openDatabase } from '../src/database/database.js';
+import { MAX_CHANNELS } from '../src/shared/schemas.js';
 import { startTest, type Test } from './support/harness.js';
 
 const supabase = (url: string) =>
@@ -46,6 +47,12 @@ describe('the tables', () => {
       "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND NOT relrowsecurity",
     );
     expect(rows).toEqual([]);
+  });
+
+  it('have the same limit for channel numbers as the server', async () => {
+    const add = (id: string, channels: number) => t.db.query("INSERT INTO devices (id, key_hash, channels) VALUES ($1, '', $2) RETURNING type", [id, channels]);
+    for (const n of [0, MAX_CHANNELS + 1]) await expect(add('C6-000000FF', n)).rejects.toThrow(/devices_channels_check/);
+    expect((await add('C6-000000FF', MAX_CHANNELS)).rows).toEqual([{ type: 'smart_home' }]);
   });
 
   it("show nothing over Supabase's Data API, even with every permission", async () => {

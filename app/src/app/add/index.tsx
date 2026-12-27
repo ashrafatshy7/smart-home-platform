@@ -1,6 +1,7 @@
 // Add Device, first screen: EZ mode is the default. The user types only the
-// Wi-Fi name and password, then holds both STOP buttons; the app finds the
-// device and pairs with it by itself (no device ID, no setup code).
+// Wi-Fi name and password, then holds the pairing buttons of the device (usually two
+// STOP buttons); the app finds the device and pairs with it by itself (no device ID, no
+// setup code).
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 

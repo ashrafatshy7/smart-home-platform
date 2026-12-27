@@ -25,7 +25,6 @@ export type PairingSecrets = {
 export type PairingInfo = {
   deviceId: string;
   setupCode: string; // normalized, 12 characters
-  type: string;
 };
 
 export function base32(data: Uint8Array, chars: number): string {

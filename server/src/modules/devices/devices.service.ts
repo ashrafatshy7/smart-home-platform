@@ -3,7 +3,9 @@
 import { type Database, type Queryable, transaction } from '../../database/database.js';
 import type { BrokerAdmin } from '../../mqtt/brokerAdmin.js';
 import type { Bus, Report } from '../../mqtt/bus.js';
+import type { Kind } from '../../mqtt/topics.js';
 import { ApiError, notFound } from '../../shared/errors.js';
+import { channelNumber } from '../../shared/schemas.js';
 import type { LiveGateway } from '../live/live.gateway.js';
 import * as rooms from '../rooms/rooms.repository.js';
 import * as devices from './devices.repository.js';
@@ -62,10 +64,11 @@ export class DevicesService {
 
   async command(userId: string, id: string, c: Command) {
     const d = await this.find(userId, id);
-    if (c.channel !== 'all' && c.channel > d.channels) throw new ApiError(400, 'bad_channel');
+    const kind = c.action === 'on' || c.action === 'off' ? 'light' : 'shutter';
+    const channels = numbersOf(d, kind).filter((ch) => c.channel === 'all' || c.channel === ch);
+    if (!channels.length) throw new ApiError(400, 'bad_channel');
     if (!d.online || !this.bus.connected) throw new ApiError(409, 'device_offline');
-    const channels = c.channel === 'all' ? Array.from({ length: d.channels }, (_, i) => i + 1) : [c.channel];
-    await this.bus.command(d.id, channels, c.action === 'position' ? { action: c.action, position: c.position } : { action: c.action });
+    await this.bus.command(d.id, kind, channels, c.action === 'position' ? { action: c.action, position: c.position } : { action: c.action });
   }
 
   // Stores what a device reports and passes it on to its owner's phones.
@@ -73,9 +76,20 @@ export class DevicesService {
     const saved = await devices.saveState(this.db, deviceId, r);
     if (!saved) return;
     this.live.send(saved.ownerId, { deviceId, online: saved.online, state: saved.state });
-    // After an update the device itself says which version it runs now.
-    if (!('firmware' in r) || !r.firmware || r.firmware === saved.firmware) return;
-    await devices.setFirmware(this.db, deviceId, r.firmware);
+    // After an update the device itself says which version it runs now, and its highest channel number.
+    if (!('rev' in r)) return;
+    const { firmware = saved.firmware, channels = saved.channels } = r;
+    if (firmware === saved.firmware && channels === saved.channels) return;
+    await devices.setReported(this.db, deviceId, { firmware, channels });
     this.live.changed(saved.ownerId);
   }
+}
+
+// The numbers of a device's shutters or lights, in the order in which it reports them.
+function numbersOf(d: devices.Device, kind: Kind) {
+  // Nothing reported yet: taken for shutters, which is all there was before the lights.
+  if (!d.state?.channels) return kind === 'shutter' ? Array.from({ length: d.channels }, (_, i) => i + 1) : [];
+  const cap = kind === 'shutter' ? 'cover' : 'onoff';
+  // Firmware before 3.4 has no "cap": it only knows shutters.
+  return d.state.channels.filter((c) => (c.cap ?? 'cover') === cap).flatMap((c) => channelNumber.safeParse(c.ch).data ?? []);
 }

@@ -1,7 +1,7 @@
 # Smart Home app (Expo, iOS / Android / iPad)
 
-Sets up and controls the ESP32-C6 shutter controllers: directly at home (also without
-internet), and from anywhere through the user's account on [our server](../server/README.md).
+Sets up and controls the ESP32-C6 controllers for shutters and lights: directly at home
+(also without internet), and from anywhere through the user's account on [our server](../server/README.md).
 Protocol and security design: [`../esp32c6/docs/PROTOCOL.md`](../esp32c6/docs/PROTOCOL.md).
 
 - Expo SDK 58, React Native 0.88, TypeScript, Expo Router (routes in `src/app/`)
@@ -14,8 +14,8 @@ Protocol and security design: [`../esp32c6/docs/PROTOCOL.md`](../esp32c6/docs/PR
 |---|---|
 | `sign-in` | Sign in, or create an account. The first screen; signed in once, the app also starts offline |
 | `account` | E-mail, connection to the server, change password, sign out, delete account |
-| `(tabs)/index` | Home: greeting, connection summary, all-shutters group control, favorites, rooms |
-| `(tabs)/rooms` | Rooms: create / rename / delete, per-room group control |
+| `(tabs)/index` | Home: greeting, connection summary, group control of all shutters, favorites, rooms |
+| `(tabs)/rooms` | Rooms: create / rename / delete, group control of the shutters per room |
 | `(tabs)/devices` | All Devices (with search) |
 | `(tabs)/settings` | App Settings: account, theme, language, haptics, phone name, EZ→AP fallback |
 | `add/index` | Add Device, EZ mode by default: type only the Wi-Fi name and password (no device ID, no setup code); links to AP mode and to devices already on the Wi-Fi |
@@ -25,16 +25,16 @@ Protocol and security design: [`../esp32c6/docs/PROTOCOL.md`](../esp32c6/docs/PR
 | `add/ez` | SmartConfig (EZ mode) setup instructions |
 | `add/ap` | SoftAP (AP mode) setup instructions |
 | `add/progress` | Pairing Progress: real stages up to joining the account, errors with the next step, EZ→AP fallback |
-| `add/done` | Device Added: name, room, icon, shutter names, favorite |
-| `device/[id]` | Device Details: live shutters, status, network, firmware, identify |
+| `add/done` | Device Added: name, room, icon, names of the shutters and lights, favorite |
+| `device/[id]` | Device Details: live shutters and lights (a light is switched on its card), status, network, firmware, identify |
 | `device/[id]/shutter/[ch]` | Shutter Control: drag the window to a position, open / stop / close, presets |
-| `device/[id]/settings` | Device Settings: room, icon, favorite (from anywhere); at home names, travel times, calibration, LED, paired phones, pairing window, Wi-Fi change, restart, remove |
+| `device/[id]/settings` | Device Settings: room, icon, favorite (from anywhere); at home names, travel times and calibration of shutters, LED, paired phones, pairing window, Wi-Fi change, restart, remove |
 
 ## Code layout
 
 ```
 src/app/                         routes (Expo Router)
-src/components/                  UI kit (ui.tsx), shutter visuals and controls, steps, device row, room editor
+src/components/                  UI kit (ui.tsx), shutter visuals and controls, light card, steps, device row, room editor
 src/lib/crypto/                  HMAC-SHA256 (@noble/hashes), setup-code derivations, CSPRNG
 src/lib/protocol/                MACs and frames, HTTP info + claim, authenticated WebSocket session, message validation
 src/lib/discovery/               mDNS (native) + subnet probe, locate a device by ID
@@ -44,12 +44,17 @@ src/lib/cloud/client.ts          the server's API: sign-in, tokens (renewed by t
 src/lib/cloud/hub.ts             the live connection: every change on every phone
 src/lib/cloud/join.ts            adds a controller to the account
 src/lib/cloud/account.ts         sign in / out, rooms, room and icon of a device
+src/lib/settings.ts              device names and settings: what to show, and only what changed in frames of at most 1024 bytes
 src/lib/net/manager.ts           reaches every device: directly at home, otherwise through the server
 src/state/                       zustand stores: app (persisted, no secrets), session, pairing (memory only), secure (Keychain/Keystore)
 src/i18n/                        en, he, ar
 modules/smarthome-native/        local Expo module (Swift + Kotlin): ESPTouch V2, mDNS browse, iOS hotspot join, Android unbind
 plugins/withSmarthome.js         entitlements, Info.plist and Android permissions
 ```
+
+Shutters and lights are shown mixed, in the order in which the device reports them (the
+lines of its sketch), never sorted by number, kind or name. "Open / Stop / Close all" is
+only for shutters, and only shown where there is one.
 
 ## The server's address
 
@@ -69,8 +74,8 @@ Release builds accept https only. After changing it, restart `npm start` with `-
   and gives it to the controller over the authenticated session at home. The controller
   fetches its MQTT login from the server by itself; it never passes the phone.
 - Devices, rooms, icons and names belong to the account and are the same on all its phones.
-  Changes to them need internet; opening and closing shutters at home does not.
-- A phone that is only signed in controls the shutters through the server. To control them
+  Changes to them need internet; controlling shutters and lights at home does not.
+- A phone that is only signed in controls the shutters and lights through the server. To control them
   directly at home and change the controller's settings, pair it as well (Add Device).
 - Signing in with another account removes the previous account's devices and keys from the phone.
 
@@ -167,5 +172,7 @@ authentication, wrong device, forged frames, replays, timeouts), the claim excha
 a mocked device (including a device that cannot prove the code), the EZ / AP / claim
 flows with fake platform services (stage order, EZ timeout → AP fallback, AP cleanup on
 failure, error mapping, cancel), the account (token renewal, live connection, joining and
-its failures, merging with what the phone knows), the texts in every language, the subnet probe, UTF-8 name limits and the reconnect
-backoff. What needs a phone and a device is listed in `../esp32c6/docs/HARDWARE_TEST_CHECKLIST.md`.
+its failures, merging with what the phone knows), shutters and lights in the device's order
+with their commands at home and through the server, saving names and settings, the texts
+in every language, the subnet probe, UTF-8 name limits and the reconnect backoff.
+What needs a phone and a device is listed in `../esp32c6/docs/HARDWARE_TEST_CHECKLIST.md`.

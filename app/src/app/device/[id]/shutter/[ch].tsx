@@ -12,7 +12,7 @@ import { useChannelLabel } from '../../../../components/shutter';
 import { Notice, Screen, Text } from '../../../../components/ui';
 import { haptic } from '../../../../lib/haptics';
 import { deviceManager } from '../../../../lib/net/manager';
-import type { ShutterAction } from '../../../../lib/protocol/types';
+import type { ShutterAction, ShutterState } from '../../../../lib/protocol/types';
 import { useApp } from '../../../../state/store';
 import { radius, space, useTheme } from '../../../../theme';
 
@@ -25,7 +25,7 @@ export default function ShutterControl() {
   const { id, ch: chParam } = useLocalSearchParams<{ id: string; ch: string }>();
   const chNum = Number(chParam);
   const device = useApp((s) => s.devices[id]);
-  const channel = useApp((s) => s.live[id]?.channels.find((x) => x.ch === chNum));
+  const channel = useApp((s) => s.live[id]?.channels.find((x): x is ShutterState => x.ch === chNum && x.cap === 'cover'));
   const online = useApp((s) => s.status[id] === 'online');
   const label = useChannelLabel();
   const [drag, setDrag] = useState<number | null>(null);

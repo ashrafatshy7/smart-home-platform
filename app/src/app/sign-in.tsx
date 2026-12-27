@@ -3,7 +3,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { KeyboardAvoidingView, Platform, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Field, Notice, Screen, Segmented, Text } from '../components/ui';
@@ -49,64 +49,62 @@ export default function SignIn() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Screen>
-        <View style={{ paddingTop: insets.top + space.xxl, alignItems: 'center', gap: space.md }}>
-          <View style={{ width: 84, height: 84, borderRadius: radius.xl, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-            <MaterialCommunityIcons name="blinds" size={44} color={c.accent} />
-          </View>
-          <Text variant="title" center>
-            {t(isNew ? 'account.createTitle' : 'account.signInTitle')}
-          </Text>
-          <Text variant="body" color={c.textMuted} center style={{ maxWidth: 320 }}>
-            {t('account.intro')}
-          </Text>
+    <Screen>
+      <View style={{ paddingTop: insets.top + space.xxl, alignItems: 'center', gap: space.md }}>
+        <View style={{ width: 84, height: 84, borderRadius: radius.xl, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+          <MaterialCommunityIcons name="blinds" size={44} color={c.accent} />
         </View>
-        <View style={{ marginTop: space.xl, gap: space.lg }}>
-          <Segmented<Kind>
-            value={kind}
-            onChange={(k) => {
-              setKind(k);
-              setError(null);
-              setPasswordError(null);
-            }}
-            options={[
-              { value: 'login', label: t('account.signIn') },
-              { value: 'register', label: t('account.create') },
-            ]}
-          />
-          {!apiConfigured() ? <Notice tone="danger" icon="alert-circle-outline" text={t('account.noServer')} /> : null}
-          {ended && !error ? <Notice tone="warning" text={t('account.ended')} /> : null}
-          <Field
-            label={t('account.email')}
-            error={emailError}
-            value={email}
-            onChangeText={setEmail}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="email-address"
-            autoComplete="email"
-            textContentType="username"
-          />
-          <Field
-            label={t('account.password')}
-            hint={isNew ? t('account.passwordHint', { n: PASSWORD_MIN }) : undefined}
-            error={passwordError}
-            value={password}
-            onChangeText={setPassword}
-            secure
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete={isNew ? 'new-password' : 'current-password'}
-            textContentType={isNew ? 'newPassword' : 'password'}
-            returnKeyType="go"
-            onSubmitEditing={() => void submit()}
-          />
-          {error ? <Notice tone="danger" icon="alert-circle-outline" text={error} /> : null}
-          <Button title={t(isNew ? 'account.create' : 'account.signIn')} onPress={() => void submit()} loading={busy} disabled={!apiConfigured()} />
-          <Notice icon="lock-closed-outline" text={t('account.privacy')} />
-        </View>
-      </Screen>
-    </KeyboardAvoidingView>
+        <Text variant="title" center>
+          {t(isNew ? 'account.createTitle' : 'account.signInTitle')}
+        </Text>
+        <Text variant="body" color={c.textMuted} center style={{ maxWidth: 320 }}>
+          {t('account.intro')}
+        </Text>
+      </View>
+      <View style={{ marginTop: space.xl, gap: space.lg }}>
+        <Segmented<Kind>
+          value={kind}
+          onChange={(k) => {
+            setKind(k);
+            setError(null);
+            setPasswordError(null);
+          }}
+          options={[
+            { value: 'login', label: t('account.signIn') },
+            { value: 'register', label: t('account.create') },
+          ]}
+        />
+        {!apiConfigured() ? <Notice tone="danger" icon="alert-circle-outline" text={t('account.noServer')} /> : null}
+        {ended && !error ? <Notice tone="warning" text={t('account.ended')} /> : null}
+        <Field
+          label={t('account.email')}
+          error={emailError}
+          value={email}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          autoComplete="email"
+          textContentType="username"
+        />
+        <Field
+          label={t('account.password')}
+          hint={isNew ? t('account.passwordHint', { n: PASSWORD_MIN }) : undefined}
+          error={passwordError}
+          value={password}
+          onChangeText={setPassword}
+          secure
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete={isNew ? 'new-password' : 'current-password'}
+          textContentType={isNew ? 'newPassword' : 'password'}
+          returnKeyType="go"
+          onSubmitEditing={() => void submit()}
+        />
+        {error ? <Notice tone="danger" icon="alert-circle-outline" text={error} /> : null}
+        <Button title={t(isNew ? 'account.create' : 'account.signIn')} onPress={() => void submit()} loading={busy} disabled={!apiConfigured()} />
+        <Notice icon="lock-closed-outline" text={t('account.privacy')} />
+      </View>
+    </Screen>
   );
 }

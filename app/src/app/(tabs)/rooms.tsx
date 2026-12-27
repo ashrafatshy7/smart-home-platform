@@ -1,4 +1,4 @@
-// Rooms: create / rename / delete, devices per room, and group control per room.
+// Rooms: create / rename / delete, devices per room, and group control of the shutters per room.
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, View } from 'react-native';
@@ -11,7 +11,7 @@ import { RoomEditor } from '../../components/RoomEditor';
 import { Button, Card, EmptyState, IconButton, Section, Screen, Text } from '../../components/ui';
 import { removeRoom } from '../../lib/cloud/account';
 import { cloudErrorText } from '../../lib/cloud/errors';
-import { deviceList, type Room, useApp } from '../../state/store';
+import { deviceList, type Room, shutterDevices, useApp } from '../../state/store';
 import { space, useTheme } from '../../theme';
 
 export default function Rooms() {
@@ -19,6 +19,7 @@ export default function Rooms() {
   const { t } = useTranslation();
   const rooms = useApp((s) => s.rooms);
   const devices = useApp(useShallow(deviceList));
+  const withShutters = useApp(useShallow(shutterDevices));
   const [editing, setEditing] = useState<Room | null>(null);
   const [open, setOpen] = useState(false);
 
@@ -43,6 +44,7 @@ export default function Rooms() {
       ) : null}
       {rooms.map((r) => {
         const inRoom = devices.filter((d) => d.roomId === r.id);
+        const shutters = inRoom.map((d) => d.deviceId).filter((id) => withShutters.includes(id));
         return (
           <Animated.View key={r.id} entering={FadeIn} layout={LinearTransition}>
             <Section
@@ -53,7 +55,7 @@ export default function Rooms() {
                   <IconButton icon="trash-can-outline" label={t('common.delete')} tone="danger" size={34} onPress={() => confirmDelete(r)} />
                 </View>
               }>
-              {inRoom.length > 0 ? <GroupBar ids={inRoom.map((d) => d.deviceId)} title={r.name} /> : null}
+              {shutters.length > 0 ? <GroupBar ids={shutters} title={r.name} /> : null}
               {inRoom.map((d) => (
                 <DeviceRow key={d.deviceId} device={d} />
               ))}

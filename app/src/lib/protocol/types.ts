@@ -18,7 +18,11 @@ export type DeviceInfo = {
 
 export type Motion = 'opening' | 'closing' | 'idle';
 
-export type ChannelState = {
+// Shutters and lights share the numbers (1..32) and one list. The device reports it in
+// the order of the lines in its sketch, and that is the order shown everywhere: never
+// sort it, and never separate the kinds.
+export type ShutterState = {
+  cap: 'cover';
   ch: number;
   name: string;
   state: string; // opening | closing | open | closed | stopped
@@ -28,6 +32,16 @@ export type ChannelState = {
   positionKnown: boolean; // false until the first full run after a power cut (firmware 3.3)
   target?: number;
 };
+
+// Firmware 3.5+: a light on a relay.
+export type LightState = {
+  cap: 'onoff';
+  ch: number;
+  name: string;
+  on: boolean;
+};
+
+export type ChannelState = ShutterState | LightState;
 
 export type NetState = {
   state: string; // ProvisioningFsm state, e.g. READY
@@ -60,6 +74,8 @@ export type DeviceState = {
 
 export type ShutterAction = 'open' | 'close' | 'stop' | 'position';
 
+const MAX_CHANNELS = 32;
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 128): string => (typeof v === 'string' ? v.slice(0, max) : '');
 const num = (v: unknown, lo: number, hi: number, dflt = 0): number =>
@@ -75,7 +91,7 @@ export function parseInfo(v: unknown): DeviceInfo | null {
     name: str(v.name, 64),
     model: str(v.model, 64),
     firmwareVersion: str(v.firmwareVersion, 32),
-    channels: num(v.channels, 0, 16),
+    channels: num(v.channels, 0, MAX_CHANNELS),
     capabilities: Array.isArray(v.capabilities) ? v.capabilities.filter((c): c is string => typeof c === 'string') : [],
     positionEstimated: v.positionEstimated === true,
     claimed: v.claimed === true,
@@ -84,12 +100,18 @@ export function parseInfo(v: unknown): DeviceInfo | null {
   };
 }
 
+// null: broken, or of a kind that this app does not know.
 export function parseChannel(v: unknown): ChannelState | null {
   if (!isObj(v) || typeof v.ch !== 'number') return null;
+  const ch = num(v.ch, 1, MAX_CHANNELS, 1);
+  const name = str(v.name, 64);
+  if (v.cap === 'onoff') return { cap: 'onoff', ch, name, on: v.on === true };
+  if (v.cap !== undefined && v.cap !== 'cover') return null; // not said before firmware 3.4: a shutter
   const motion = v.motion === 'opening' || v.motion === 'closing' ? v.motion : 'idle';
   return {
-    ch: num(v.ch, 1, 16, 1),
-    name: str(v.name, 64),
+    cap: 'cover',
+    ch,
+    name,
     state: str(v.state, 16),
     motion,
     position: num(v.position, 0, 100),
@@ -132,4 +154,11 @@ export function parseState(v: unknown): DeviceState | null {
     cloud: parseCloud(v.cloud),
     channels: v.channels.map(parseChannel).filter((c): c is ChannelState => c !== null),
   };
+}
+
+// Which kinds a device has. What it reports now counts; as long as that is not known
+// (no state yet), what it said about itself when it was added.
+export function kindsOf(capabilities: string[], channels: ChannelState[] | null | undefined) {
+  if (channels?.length) return { shutters: channels.some((c) => c.cap === 'cover'), lights: channels.some((c) => c.cap === 'onoff') };
+  return { shutters: capabilities.includes('open') || capabilities.includes('position'), lights: capabilities.includes('onoff') };
 }

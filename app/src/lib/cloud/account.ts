@@ -12,7 +12,7 @@ import { cloud, whenSignedOut } from './index';
 
 export const phoneName = () => cleanName(useApp.getState().settings.clientName || (Platform.OS === 'ios' ? 'iPhone' : 'Android'), CLIENT_NAME_BYTES);
 
-// At start-up. Needs no internet: at home the shutters also work without it.
+// At start-up. Needs no internet: at home the devices also work without it.
 export async function restoreSession() {
   whenSignedOut(() => {
     deviceManager.stop();

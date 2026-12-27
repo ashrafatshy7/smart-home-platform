@@ -1,7 +1,7 @@
 // Runtime memory monitor for the ESP32-C6 shutter controller. DIAGNOSTIC ONLY.
 //
 // This file is not part of the product firmware. It lives outside
-// shutter_controller/ and is added to a *copy* of the sketch by make_diag.sh.
+// smart_home_controller/ and is added to a *copy* of the sketch by make_diag.sh.
 // It does not change, call or include anything from the application: it starts
 // from the Arduino core's weak hook initVariant() (runs before setup()) and only
 // reads counters. Every line starts with "DIAG" so it can be filtered.

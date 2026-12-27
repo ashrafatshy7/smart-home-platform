@@ -25,6 +25,7 @@ export type SessionStore = {
 export type ShutterCommand =
   | { channel: number | 'all'; action: 'open' | 'close' | 'stop' }
   | { channel: number | 'all'; action: 'position'; position: number };
+export type LightCommand = { channel: number; action: 'on' | 'off' };
 export type DevicePatch = { name?: string; icon?: string; favorite?: boolean; roomId?: string | null };
 export type RoomPatch = { name?: string; icon?: string };
 
@@ -141,7 +142,7 @@ export class CloudClient {
     await this.request('DELETE', `/v1/devices/${id}`);
   }
 
-  async command(id: string, c: ShutterCommand) {
+  async command(id: string, c: ShutterCommand | LightCommand) {
     await this.request('POST', `/v1/devices/${id}/commands`, c);
   }
 

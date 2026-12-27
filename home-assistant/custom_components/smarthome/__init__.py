@@ -1,4 +1,4 @@
-"""The Smart Home integration: the shutters of a Smart Home account."""
+"""The Smart Home integration: the shutters and lights of a Smart Home account."""
 
 import contextlib
 
@@ -10,7 +10,7 @@ from .api import SmartHomeClient, SmartHomeError
 from .const import CONF_REFRESH_TOKEN
 from .coordinator import SmartHomeConfigEntry, SmartHomeCoordinator
 
-PLATFORMS = [Platform.COVER]
+PLATFORMS = [Platform.COVER, Platform.LIGHT]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SmartHomeConfigEntry) -> bool:

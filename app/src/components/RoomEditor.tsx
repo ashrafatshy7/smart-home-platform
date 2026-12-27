@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Modal, Pressable, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, View } from 'react-native';
 
 import { saveRoom } from '../lib/cloud/account';
 import { cloudErrorText } from '../lib/cloud/errors';
@@ -34,18 +34,20 @@ export function RoomEditor({ room, visible, onClose, onSaved }: { room: Room | n
   };
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onShow={() => { setName(room?.name ?? ''); setIcon(room?.icon ?? 'home'); setError(null); }}>
-      <Pressable style={{ flex: 1, backgroundColor: c.overlay, justifyContent: 'center', padding: space.xl }} onPress={onClose}>
-        <Pressable style={{ backgroundColor: c.surface, borderRadius: radius.xl, padding: space.xl, gap: space.lg }} onPress={() => undefined}>
-          <Text variant="heading">{room ? t('rooms.rename') : t('rooms.newRoom')}</Text>
-          <Field label={t('common.name')} value={name} onChangeText={setName} autoFocus maxLength={40} returnKeyType="done" onSubmitEditing={() => void save()} />
-          <IconPicker value={icon} onChange={setIcon} />
-          {error ? <Notice tone="danger" icon="alert-circle-outline" text={error} /> : null}
-          <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <Button title={t('common.cancel')} kind="secondary" onPress={onClose} style={{ flex: 1 }} />
-            <Button title={t('common.save')} onPress={() => void save()} loading={busy} disabled={!name.trim()} style={{ flex: 1 }} />
-          </View>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.overlay }}>
+        <Pressable style={{ flex: 1, justifyContent: 'center', padding: space.xl }} onPress={onClose}>
+          <Pressable style={{ backgroundColor: c.surface, borderRadius: radius.xl, padding: space.xl, gap: space.lg }} onPress={() => undefined}>
+            <Text variant="heading">{room ? t('rooms.rename') : t('rooms.newRoom')}</Text>
+            <Field label={t('common.name')} value={name} onChangeText={setName} autoFocus maxLength={40} returnKeyType="done" onSubmitEditing={() => void save()} />
+            <IconPicker value={icon} onChange={setIcon} />
+            {error ? <Notice tone="danger" icon="alert-circle-outline" text={error} /> : null}
+            <View style={{ flexDirection: 'row', gap: space.sm }}>
+              <Button title={t('common.cancel')} kind="secondary" onPress={onClose} style={{ flex: 1 }} />
+              <Button title={t('common.save')} onPress={() => void save()} loading={busy} disabled={!name.trim()} style={{ flex: 1 }} />
+            </View>
+          </Pressable>
         </Pressable>
-      </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

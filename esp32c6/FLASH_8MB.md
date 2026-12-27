@@ -5,7 +5,7 @@ The unused FFat partition was removed; the crash dump was relocated to 0x7F0000.
 Build from the project root with the same Arduino ESP32 core as the original:
 
 ```sh
-arduino-cli compile --fqbn 'esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=custom' shutter_controller
+arduino-cli compile --fqbn 'esp32:esp32:esp32c6:CDCOnBoot=cdc,FlashSize=8M,PartitionScheme=custom' smart_home_controller
 ```
 
 First installation of the new partition table requires USB, not OTA. Back up existing settings before flashing; do not erase provisioned devices without a recovery plan. Test on an unprovisioned board first, with mains disconnected. Verify the actual flash capacity, boot, Wi-Fi, MQTT, RF, local controls, OTA in both directions and crash dump support. The original hardware checklist remains applicable. The RF test sketch documentation still describes the original 16 MB development board.

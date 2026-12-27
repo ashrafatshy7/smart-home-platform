@@ -11,14 +11,14 @@ import { AppState as RNAppState, type AppStateStatus } from 'react-native';
 
 import i18n from '../../i18n';
 import { cloud } from '../cloud';
-import { CloudError, type ShutterCommand } from '../cloud/client';
+import { CloudError, type LightCommand, type ShutterCommand } from '../cloud/client';
 import { CloudHub } from '../cloud/hub';
 import { joinAccount, JoinError } from '../cloud/join';
 import type { CloudDevice, CloudRoom } from '../cloud/types';
 import { locateDevice } from '../discovery/discovery';
 import { type ConnStatus, DeviceConnection, type Reply, RequestError } from '../protocol/connection';
 import { getInfo } from '../protocol/http';
-import { type ChannelState, type DeviceState, parseState, type ShutterAction } from '../protocol/types';
+import { type ChannelState, type DeviceInfo, type DeviceState, parseState, type ShutterAction } from '../protocol/types';
 import { deleteDeviceKey, getClientId, loadDeviceKey } from '../../state/secure';
 import { useSession } from '../../state/session';
 import { useApp } from '../../state/store';
@@ -44,7 +44,7 @@ class DeviceManager {
   private foreground = RNAppState.currentState !== 'background';
   private running = false;
   private listening = false;
-  private inflight = new Map<string, Promise<Reply>>();
+  private inflight = new Map<string, { params: string; reply: Promise<Reply> }>(); // the last request of each kind
   private hub = new CloudHub(cloud, {
     onSync: (devices, rooms) => this.onSync(devices, rooms),
     onUpdate: (u) => {
@@ -160,12 +160,13 @@ class DeviceManager {
     this.publish(id);
   }
 
-  // The shutters are live; the rest is what the device last reported at home.
+  // The channels are live; the rest is what the device last reported at home.
   private remoteState(id: string): DeviceState {
     const { devices, live } = useApp.getState();
     const [dev, prev] = [devices[id], live[id]];
     const channels = this.remote.get(id)?.channels ?? prev?.channels ?? [];
-    const nameOf = (ch: number) => prev?.channels.find((c) => c.ch === ch)?.name || i18n.t('added.shutter', { n: ch });
+    const nameOf = ({ ch, cap }: ChannelState) =>
+      prev?.channels.find((c) => c.ch === ch && c.cap === cap)?.name || i18n.t(cap === 'onoff' ? 'added.light' : 'added.shutter', { n: ch });
     return {
       deviceId: id,
       name: dev.name,
@@ -174,7 +175,7 @@ class DeviceManager {
       uptimeS: prev?.uptimeS ?? 0,
       net: prev?.net ?? { state: '', ssid: '', rssi: 0, ip: '', mqtt: 'off', pairing: false },
       cloud: { state: 'joined', connected: true },
-      channels: channels.map((c) => ({ ...c, name: c.name || nameOf(c.ch) })),
+      channels: channels.map((c) => ({ ...c, name: c.name || nameOf(c) })),
     };
   }
 
@@ -275,13 +276,16 @@ class DeviceManager {
       // Only on Wi-Fi / Ethernet can the device be on the same network.
       const net = await NetInfo.fetch();
       let host: string | null = null;
+      let info: DeviceInfo | null = null;
       if (net.type === 'wifi' || net.type === 'ethernet') {
         host = dev.host || null;
-        if (!host || !(await getInfo(host, 2500))) {
+        info = host ? await getInfo(host, 2500) : null;
+        if (!info) {
           // Address changed (DHCP) or device not here: look for it by ID.
           try {
             const found = await locateDevice(id, { hints: host ? [host] : [], timeoutMs: 8000 });
             host = found.host;
+            info = found.info;
             useApp.getState().updateDevice(id, { host });
           } catch {
             host = null;
@@ -310,6 +314,8 @@ class DeviceManager {
       e.conn = conn;
       await conn.open(host);
       e.attempt = 0;
+      // Another sketch may have given the board its first shutter or light meanwhile.
+      if (info && info.capabilities.join() !== dev.capabilities.join()) useApp.getState().updateDevice(id, { capabilities: info.capabilities });
       const reply = await conn.request('state');
       const st = parseState(reply.state);
       if (st) this.onLocalState(id, st);
@@ -341,11 +347,13 @@ class DeviceManager {
   }
 
   // Sends one command. The same command to the same device while an identical
-  // one is still waiting for its answer is not sent twice (double taps).
+  // one is still waiting for its answer is not sent twice (double taps). Only the last
+  // one counts: on, off, on are three commands, however slow the answers are.
   request(id: string, op: string, params: Record<string, unknown> = {}): Promise<Reply> {
-    const key = `${id}|${op}|${JSON.stringify(params)}`;
-    const existing = this.inflight.get(key);
-    if (existing) return existing;
+    const key = `${id}|${op}`;
+    const sent = JSON.stringify(params);
+    const last = this.inflight.get(key);
+    if (last?.params === sent) return last.reply;
     let p: Promise<Reply>;
     if (this.isLocal(id)) p = this.localRequest(id, op, params);
     else if (this.isRemote(id)) p = this.remoteRequest(id, op, params);
@@ -353,16 +361,21 @@ class DeviceManager {
       this.connectAll(true);
       return Promise.reject(new RequestError('offline'));
     }
-    p = p.finally(() => this.inflight.delete(key));
-    this.inflight.set(key, p);
-    return p;
+    const entry = {
+      params: sent,
+      reply: p.finally(() => {
+        if (this.inflight.get(key) === entry) this.inflight.delete(key);
+      }),
+    };
+    this.inflight.set(key, entry);
+    return entry.reply;
   }
 
-  // Through the server only the shutters can be controlled.
+  // Through the server only the shutters and lights can be controlled.
   private async remoteRequest(id: string, op: string, { ch, action, position }: Record<string, unknown>): Promise<Reply> {
-    if (op !== 'shutter') throw new RequestError('remote_unsupported');
+    if (op !== 'shutter' && op !== 'light') throw new RequestError('remote_unsupported');
     try {
-      await cloud.command(id, { channel: ch, action, ...(position === undefined ? {} : { position }) } as ShutterCommand);
+      await cloud.command(id, { channel: ch, action, ...(position === undefined ? {} : { position }) } as ShutterCommand | LightCommand);
       return { re: 0, ok: true };
     } catch (e) {
       throw new RequestError(e instanceof CloudError ? e.code : 'failed');
@@ -373,7 +386,11 @@ class DeviceManager {
     return this.request(id, 'shutter', position === undefined ? { ch, action } : { ch, action, position });
   }
 
-  // Group control: every channel of every given device, in parallel.
+  light(id: string, ch: number, on: boolean): Promise<Reply> {
+    return this.request(id, 'light', { ch, action: on ? 'on' : 'off' });
+  }
+
+  // Group control: every shutter of every given device, in parallel. Never a light.
   async group(ids: string[], action: Exclude<ShutterAction, 'position'>) {
     return Promise.allSettled(ids.map((id) => this.shutter(id, 'all', action)));
   }

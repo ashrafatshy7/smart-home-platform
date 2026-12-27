@@ -4,7 +4,7 @@
 //                                          the app can add it to a real one
 // The ID is in the serial command "status". Without an address: the server on this computer.
 // Prints the line to type in the controller's serial monitor, then shows its state
-// live and sends what you type: open 1 | close 2 | stop all | position 1 40
+// live and sends what you type: open 1 | close 2 | stop all | position 1 40 | on 3 | off 3
 import { createInterface } from 'node:readline';
 import { WebSocket } from 'ws';
 
@@ -33,8 +33,10 @@ if (r.status === 401) r = await call('POST', '/v1/auth/register', account);
 if (!r.body.accessToken) throw new Error(`sign-in failed: ${JSON.stringify(r)}`);
 token = r.body.accessToken;
 
-const show = (d: { online: boolean; state: { channels: { ch: number; state: string; position: number }[] } | null }) =>
-  console.log(`${d.online ? 'online ' : 'offline'} ${(d.state?.channels ?? []).map((c) => `| shutter ${c.ch}: ${c.state} ${c.position} % `).join('')}`);
+type Channel = { ch: number; cap?: string; state: string; position: number; on?: boolean };
+const text = (c: Channel) => (c.cap === 'onoff' ? `light ${c.ch}: ${c.on ? 'on' : 'off'}` : `shutter ${c.ch}: ${c.state} ${c.position} %`);
+const show = (d: { online: boolean; state: { channels: Channel[] } | null }) =>
+  console.log(`${d.online ? 'online ' : 'offline'} ${(d.state?.channels ?? []).map((c) => `| ${text(c)} `).join('')}`);
 
 if (args.includes('remove')) {
   const { status } = await call('DELETE', `/v1/devices/${id}`);

@@ -4,19 +4,23 @@ import mqtt, { type MqttClient } from 'mqtt';
 import { z } from 'zod';
 
 import type { Config } from '../config/config.js';
-import { baseTopic, parseTopic, setTopic } from './topics.js';
+import { channelNumber, MAX_CHANNELS } from '../shared/schemas.js';
+import { baseTopic, type Kind, parseTopic, setTopic } from './topics.js';
+
+// Enough for a state with MAX_CHANNELS names of 48 characters, in any language.
+const MAX_BYTES = 12_288;
 
 const stateMessage = z.object({
   rev: z.number().int().nonnegative(),
-  channels: z.array(z.record(z.string(), z.unknown())).max(8),
-  fw: z.string().min(1).max(20).optional().catch(undefined), // a strange version does not hold up the shutters
+  channels: z.array(z.record(z.string(), z.unknown())).max(MAX_CHANNELS),
+  fw: z.string().min(1).max(20).optional().catch(undefined), // a strange version does not hold up the channels
 });
 
-// A device says that it is (not) connected, or what its shutters do.
+// A device says that it is (not) connected, or what its shutters and lights do.
 export type Report =
   | { deviceId: string; online: boolean }
-  | { deviceId: string; rev: number; state: { channels: Record<string, unknown>[] }; firmware?: string };
-export type Action = { action: 'open' | 'close' | 'stop' } | { action: 'position'; position: number };
+  | { deviceId: string; rev: number; state: { channels: Record<string, unknown>[] }; firmware?: string; channels?: number };
+export type Action = { action: 'open' | 'close' | 'stop' | 'on' | 'off' } | { action: 'position'; position: number };
 
 export class Bus {
   private client!: MqttClient;
@@ -53,10 +57,11 @@ export class Bus {
   }
 
   // Now or never: not retained, and QoS 0 because QoS 1 is sent again after a
-  // lost connection. A shutter must not move later, when nobody expects it.
-  async command(deviceId: string, channels: number[], a: Action) {
+  // lost connection. A shutter must not move later, when nobody expects it, and a
+  // light must not go on.
+  async command(deviceId: string, kind: Kind, channels: number[], a: Action) {
     await Promise.all(
-      channels.map((ch) => this.client.publishAsync(setTopic(deviceId, ch), JSON.stringify({ ...a, id: randomUUID() }), { qos: 0 })),
+      channels.map((ch) => this.client.publishAsync(setTopic(deviceId, kind, ch), JSON.stringify({ ...a, id: randomUUID() }), { qos: 0 })),
     );
   }
 
@@ -67,14 +72,20 @@ export class Bus {
   }
 }
 
+// Numbers may be missing in between, so it is the highest one and not the length.
+function highestChannel(channels: Record<string, unknown>[]) {
+  const numbers = channels.map((c) => channelNumber.safeParse(c.ch).data ?? 0);
+  return Math.max(0, ...numbers) || undefined;
+}
+
 // null: not from a device, cleared, or not understandable.
 function parseReport(topic: string, payload: Buffer): Report | null {
   const t = parseTopic(topic);
-  if (!t || payload.length === 0 || payload.length > 8192) return null;
+  if (!t || payload.length === 0 || payload.length > MAX_BYTES) return null;
   if (t.what === 'status') return { deviceId: t.deviceId, online: payload.toString() === 'online' };
   try {
     const { rev, channels, fw } = stateMessage.parse(JSON.parse(payload.toString()));
-    return { deviceId: t.deviceId, rev, state: { channels }, firmware: fw };
+    return { deviceId: t.deviceId, rev, state: { channels }, firmware: fw, channels: highestChannel(channels) };
   } catch {
     return null;
   }

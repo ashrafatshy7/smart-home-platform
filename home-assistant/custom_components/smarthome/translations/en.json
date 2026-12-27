@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Sign in to Smart Home",
-        "description": "Use the account of the Smart Home app. All shutters of the account are added.",
+        "description": "Use the account of the Smart Home app. All shutters and lights of the account are added.",
         "data": {
           "email": "E-mail",
           "password": "Password",

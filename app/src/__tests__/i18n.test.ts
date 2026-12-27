@@ -27,3 +27,9 @@ it.each([['en', en], ['he', he], ['ar', ar]])('%s', (_lang, texts) => {
   expect(Object.values(composed)).not.toContain('');
   expect(keys.filter((k) => !has(texts, k))).toEqual([]);
 });
+
+it.each([['en', en], ['he', he], ['ar', ar]])('%s: the app is for a home, not only for shutters', (_lang, texts) => {
+  for (const text of [texts.home.noDevicesBody, texts.account.intro, texts.device.remoteBody, texts.device.lights, texts.added.light, texts.added.lightNames])
+    expect(text).not.toMatch(/shutter|תריס|ستار|ستائر/i);
+  expect(texts.added.light).toContain('{{n}}');
+});

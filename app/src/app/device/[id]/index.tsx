@@ -1,17 +1,19 @@
-// Device Details: live shutters (kept in sync with the physical buttons and
-// the RF remote through the device's state events), status and information.
+// Device Details: live shutters and lights (kept in sync with the physical buttons
+// and the RF remote through the device's state events), status and information.
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
+import { byKind, ChannelCard } from '../../../components/channel';
 import { useStatusText } from '../../../components/device';
 import { JoinAccount } from '../../../components/JoinAccount';
-import { ShutterCard, ShutterControls } from '../../../components/shutter';
+import { ShutterControls } from '../../../components/shutter';
 import { Button, Card, Group, ListRow, Notice, Screen, Section, StatusDot, Text } from '../../../components/ui';
 import { formatUptime } from '../../../lib/format';
 import { haptic } from '../../../lib/haptics';
 import { deviceManager } from '../../../lib/net/manager';
+import { kindsOf } from '../../../lib/protocol/types';
 import { useApp } from '../../../state/store';
 import { space, useTheme } from '../../../theme';
 
@@ -31,6 +33,7 @@ export default function DeviceDetails() {
   const remote = via === 'remote';
   const net = remote ? undefined : live?.net; // only known from a local session
   const showPosition = device.capabilities.includes('position');
+  const has = kindsOf(device.capabilities, live?.channels);
 
   return (
     <Screen>
@@ -42,7 +45,7 @@ export default function DeviceDetails() {
             {statusText(status, via, link)}
             {room ? ` · ${room.name}` : ''}
           </Text>
-          {online ? <ShutterControls deviceId={id} ch="all" /> : null}
+          {online && has.shutters ? <ShutterControls deviceId={id} ch="all" /> : null}
         </View>
         {online && remote ? <Notice icon="globe-outline" text={t('device.remoteBody')} /> : null}
         {status === 'offline' || status === 'idle' ? <Notice text={t('device.offlineBody')} /> : null}
@@ -56,10 +59,10 @@ export default function DeviceDetails() {
         </Section>
       ) : null}
 
-      <Section title={t('device.shutters')}>
+      <Section title={byKind(has, { shutters: t('device.shutters'), lights: t('device.lights'), both: t('device.shuttersAndLights') })}>
         {(live?.channels ?? []).map((ch, i) => (
           <Animated.View key={ch.ch} entering={FadeInDown.delay(i * 50).springify()}>
-            <ShutterCard deviceId={id} channel={ch} online={online} showPosition={showPosition} onPress={() => router.push(`/device/${id}/shutter/${ch.ch}`)} />
+            <ChannelCard deviceId={id} channel={ch} online={online} showPosition={showPosition} />
           </Animated.View>
         ))}
         {!live ? (
@@ -69,7 +72,7 @@ export default function DeviceDetails() {
             </Text>
           </Card>
         ) : null}
-        {showPosition && live ? (
+        {showPosition && has.shutters && live ? (
           <Text variant="caption" color={c.textFaint}>
             {t('device.positionNote')}
           </Text>

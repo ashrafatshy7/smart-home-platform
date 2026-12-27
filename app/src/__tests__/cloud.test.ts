@@ -89,6 +89,15 @@ describe('tokens', () => {
   });
 });
 
+describe('commands', () => {
+  it('sends shutters and lights the way the server expects them', async () => {
+    const t = await signedIn(() => ({ status: 202 }));
+    await t.client.command('C6-BD0BF8C4', { channel: 1, action: 'position', position: 40 });
+    await t.client.command('C6-BD0BF8C4', { channel: 3, action: 'on' });
+    expect(t.calls.map((c) => c.body)).toEqual([{ channel: 1, action: 'position', position: 40 }, { channel: 3, action: 'on' }]);
+  });
+});
+
 describe('live connection', () => {
   const ID = 'C6-BD0BF8C4';
   type Sock = { sent: string[]; onopen: () => void; onmessage: (e: { data: string }) => void; onclose: (e: { code: number }) => void; onerror: () => void; closed: boolean };

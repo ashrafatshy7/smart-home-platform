@@ -5,7 +5,7 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { deviceManager } from '../lib/net/manager';
-import type { ChannelState } from '../lib/protocol/types';
+import type { Motion, ShutterState } from '../lib/protocol/types';
 import { haptic } from '../lib/haptics';
 import { radius, space, useTheme } from '../theme';
 import { Card, IconButton, Text } from './ui';
@@ -14,7 +14,7 @@ const SLATS = 9;
 
 // A window whose shutter covers (100 - position)% of it. Animates to the live
 // position; while the motor runs the slats pulse gently.
-export function ShutterVisual({ position, motion, size = 72 }: { position: number; motion: ChannelState['motion']; size?: number }) {
+export function ShutterVisual({ position, motion, size = 72 }: { position: number; motion: Motion; size?: number }) {
   const { c } = useTheme();
   const cover = useSharedValue(100 - position);
   const pulse = useSharedValue(1);
@@ -39,7 +39,7 @@ export function ShutterVisual({ position, motion, size = 72 }: { position: numbe
 
 export function useChannelLabel() {
   const { t } = useTranslation();
-  return (ch: ChannelState) => {
+  return (ch: ShutterState) => {
     if (ch.motion === 'opening') return t('device.opening');
     if (ch.motion === 'closing') return t('device.closing');
     if (ch.state === 'open') return t('device.openState');
@@ -71,7 +71,7 @@ export function ShutterCard({
   showPosition,
 }: {
   deviceId: string;
-  channel: ChannelState;
+  channel: ShutterState;
   online: boolean;
   onPress?: () => void;
   showPosition: boolean;

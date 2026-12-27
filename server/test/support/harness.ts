@@ -121,6 +121,8 @@ export class Device {
   mqtt!: { url: string; clientId: string; username: string; password: string; baseTopic: string };
   client?: MqttClient;
   firmware = '3.2.0';
+  channels = [1, 2]; // in the order of the sketch
+  lights: number[] = []; // which of them are lights
   private rev = 100;
 
   constructor(
@@ -147,8 +149,8 @@ export class Device {
   }
 
   // Added by the phone's owner at home, then connected to the cloud.
-  async join(phone: Phone) {
-    const r = await this.bind(await this.token(phone));
+  async join(phone: Phone, extra: object = {}) {
+    const r = await this.bind(await this.token(phone), extra);
     if (r.status !== 201) throw new Error(`bind: ${JSON.stringify(r)}`);
     this.mqtt = r.body.mqtt;
     await this.connect();
@@ -164,9 +166,17 @@ export class Device {
     await this.report(0);
   }
 
+  // The lights are on at every position but 0.
   async report(position: number, rev = ++this.rev) {
-    const channels = [1, 2].map((ch) => ({ ch, name: `Shutter ${ch}`, cap: 'cover', state: 'stopped', position, estimated: true, motion: 'idle', source: 'app' }));
-    const m = { rev, device: this.id, type: 'dual_shutter', fw: this.firmware, channels };
+    const channels = this.channels.map((ch) =>
+      this.lights.includes(ch)
+        ? { ch, name: `Light ${ch}`, cap: 'onoff', on: position > 0, source: 'app' }
+        : { ch, name: `Shutter ${ch}`, cap: 'cover', state: 'stopped', position, estimated: true, motion: 'idle', source: 'app' },
+    );
+    await this.send({ rev, device: this.id, type: 'dual_shutter', fw: this.firmware, channels });
+  }
+
+  async send(m: object) {
     await this.client!.publishAsync(`${this.mqtt.baseTopic}/state`, JSON.stringify(m), { qos: 1, retain: true });
   }
 }

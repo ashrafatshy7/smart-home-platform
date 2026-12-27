@@ -41,7 +41,7 @@ const Entity* deviceEntities(size_t& count);
 struct Retired {
   const char* component;
   const char* id;
-  bool perShutter;  // "s<N>_" is prepended, once for every shutter
+  char list;  // 's' / 'l': "s<N>_" / "l<N>_" is prepended, once for every number; 0: neither
 };
 const Retired* retiredEntities(size_t& count);
 

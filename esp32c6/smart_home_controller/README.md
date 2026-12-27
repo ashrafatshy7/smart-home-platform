@@ -174,7 +174,7 @@ static Pairing pairing(21, 23);   // optional: the same two buttons together sta
 
 - **The number** (1 to 22, each one once, also between shutters and lights) is the identity of the shutter: its position, settings and name go by it. Keep it when you add, move or remove lines; it does not have to follow the order. A single shutter is just one line.
 - **The name** is not in the code: the user chooses it in the app.
-- **New relay pins are blocked until you confirm them.** After the upload, the other shutters work as before and the new one stays off (fast red LED). Type `wiring` in the serial console, compare, correct the polarity with `set` if a relay module switches on LOW, then type `wiring confirm`. The same happens to an existing shutter when you change its relay pins in the sketch.
+- **New relay pins work right after the upload.** HIGH switches a relay on, always: use high-level trigger modules only (see *Wiring*), and check the relay LEDs before a motor is connected.
 - Pins that were changed at runtime (Home Assistant, `set`) stay in use as long as the line in the sketch stays the same. When the line changes, the line wins.
 - A line with a pin that is already used, or with a number that is used twice, is left out. The rest keeps working, and the log says why.
 - **Which pins:** relays best use 0, 1, 3, 10, 11 and 18–23. Buttons can also use 4–7 and 15–17, which can change level while the chip starts (do not hold a button on 4, 5 or 15 while switching the board on). That is room for three shutters with buttons, as above.
@@ -194,7 +194,7 @@ static Shutter shutter2(2, Relays{10, 11}, Buttons{21, 23});
 - **The button** is a push button (momentary) from the GPIO to GND: each press switches the light on or off, however long it is held. A button that is held while the board starts does nothing until it was released.
 - **After a restart or a power cut the light is off.** It is never switched on by itself.
 - **"All shutters"**, the remotes and a long press never touch a light.
-- The number, the name, the pins and `wiring confirm` work as for a shutter (above): a new light stays off until its wiring was confirmed. A relay module that switches on LOW: `set {"lights":[{},{},{"relay":{"active_high":false}}]}` (the third place is number 3).
+- The number, the name and the pins work as for a shutter (above). The relay must be a high-level trigger module here too.
 - **How many:** as many as there are free pins, one for each relay and one for each button. With one relay and one button each, about nine lights fit on a board without shutters, without a button about twice as many. For more, use a second board.
 - A light needs a relay and wiring that are made for mains voltage and for the lamp's current, like the motors.
 
@@ -214,20 +214,18 @@ Every kind of device is a class that inherits from `Device` (`src/device/Device.
 |---|---|
 | 433 MHz RF receiver DATA | GPIO 2, through a 4.7 kΩ / 10 kΩ divider |
 | Status LED | GPIO 8 (built-in RGB LED) |
-| Factory reset | GPIO 9 (the BOOT button): hold for 10 s. The pins and the relay polarity are kept |
+| Factory reset | GPIO 9 (the BOOT button): hold for 10 s. The pins are kept |
 
 - **Receiver:** the XY-MK-5V from the **433 MHz** kit. VCC to **5V** (it outputs nothing on 3.3 V), GND to GND. Its DATA is 5 V, so it goes through a divider: DATA → 4.7 kΩ → GPIO 2, and GPIO 2 → 10 kΩ → GND. For range, solder a straight **17.3 cm** wire to its `ANT` pad. In the frequency test, remote 2 decoded on it but remote 1 decoded only on the 315 MHz receiver, so check remote 1 with this one.
 - **Buttons:** one leg to the GPIO, the diagonally opposite leg to GND. No resistor is needed (internal pull-up).
-- **Relays:** *Up relay switches on HIGH* and *Down relay switches on HIGH* (per relay, in Home Assistant) must match each relay module. On means HIGH switches the relay on (a *high-level trigger* module). A *low-level trigger* module switches on when its IN is at GND: turn the setting off for that relay only. To tell which you have, touch the module's IN to GND: if its relay LED lights, it is low-level trigger. **Check this before connecting a motor.** With the wrong setting, that relay is on whenever the shutter is stopped.
-- **Low-level trigger modules powered at 5 V** may not switch fully off from the ESP32's 3.3 V HIGH. If the relay LED stays on with the setting off, power that module from 3V3 or use a high-level trigger module.
+- **Relays:** HIGH switches every relay on, LOW off. This is fixed: use *high-level trigger* modules only (on a module with a jumper, set it to H). To tell which you have, touch the module's IN to GND: if its relay LED lights, it is low-level trigger and must not be used. **Check this before connecting a motor:** a low-level trigger relay is on whenever the shutter is stopped.
 - **Relay contacts:** mains live to COM, NO to the motor's up (or down) wire; NC stays free. Neutral and earth go straight to the motor. The motor needs separate up and down wires (a 4-wire tubular motor).
 - **Interlock:** the two relays of a motor are never on together. When the motor reverses, both stay off for the *reverse delay* first. A relay is also never left on longer than the longest travel time + *end overrun* + 5 s, whatever else happens.
 - The factory relay pins avoid the strapping pins (4, 5, 8, 9, 15) and the JTAG pins (4–7), which can glitch during boot. A pin change is refused when the pin is already used, used by the flash, or is the USB port (the log says why).
 
 ### Relay safety (3.3)
 
-- The pins and the relay polarity have a second copy in flash (`sc_hw`), which survives a factory reset and damaged settings. A board that is updated from an older version makes it by itself at the first start.
-- A **new** board does not know its wiring, and neither does a shutter that was added or moved to other relay pins: the relays are not driven at all (fast red LED). Type `wiring` on the serial console, compare with the relay modules, correct with `set`, then type `wiring confirm`.
+- The pins have a second copy in flash (`sc_hw`), which survives a factory reset and damaged settings. A board that is updated from an older version makes it by itself at the first start.
 - The relays go off before every restart and firmware upload. A timer of its own switches a relay off when the main loop hangs.
 - While a STOP button is held, nothing can move that shutter: no app, cloud, remote or Home Assistant. UP and DOWN together stop it until both are released.
 - The reverse delay is at least 300 ms, whatever the settings say.
@@ -266,12 +264,10 @@ Open the device (**Settings → Devices & services → MQTT → Smart Home**, or
 | Per shutter | Whole controller |
 |---|---|
 | travel time up / down, end overrun | Long press moves all shutters, Long press time |
-| up / down relay switches on HIGH, reverse delay | Status LED brightness, Log level |
+| reverse delay | Status LED brightness, Log level |
 | follow remote | Restart, Start AP mode (Wi-Fi setup) |
 | learn remote up / stop / down | EZ mode timeout, AP mode timeout, EZ mode falls back to AP mode, App pairing window |
 | mark as fully open / closed | |
-
-A light has one setting there: *relay switches on HIGH*.
 
 **Advanced** entities are created **disabled**, to keep the page short. Enable one under *+N entities not shown* when you need it:
 
@@ -281,7 +277,7 @@ A light has one setting there: *relay switches on HIGH*.
 - button debounce, position report interval, reset hold time
 - Firmware upload password, AP mode password override (shown as `********`; sending that back keeps the password)
 
-Travel times, overrun, reverse delay, remote codes, button timing, LED brightness and log level apply at once. Changes to pins, *(up / down) relay switches on HIGH* or RF tuning save and **restart** the controller (about 3 s). A value that is not valid (for example a pin that is already used) is refused, the entity jumps back, and the log says why. A GPIO of `-1` means "not used".
+Travel times, overrun, reverse delay, remote codes, button timing, LED brightness and log level apply at once. Changes to pins or RF tuning save and **restart** the controller (about 3 s). A value that is not valid (for example a pin that is already used) is refused, the entity jumps back, and the log says why. A GPIO of `-1` means "not used".
 
 The names of shutters, lights and the device are changed with Home Assistant's own rename.
 
@@ -289,8 +285,7 @@ Over USB serial, any setting can also be sent as JSON with `set` (only the keys 
 
 ```
 set {"shutters":[{"travel_up_s":24.5,"travel_down_s":22}]}
-set {"shutters":[{"relay":{"up_active_high":false}}]}
-set {"lights":[{},{},{"relay":{"active_high":false}}]}
+set {"lights":[{},{},{"name":"Kitchen"}]}
 ```
 
 `shutters` and `lights` are two lists by number: the third place is number 3. `{}` leaves a place as it is.
@@ -348,7 +343,6 @@ set {...} | wifi <ssid> [pass] | mqtt <host> [port] [user] [pass]
 pairing | provision ez|ap|stop | clients [forget]
 cloud | cloud <token>
 loglevel debug | restart | factory-reset
-wiring | wiring confirm
 ```
 
 `cloud` shows the server, the account and the line for the server's factory list (device ID and the hash of the device's secret; the secret itself is never shown). `cloud <token>` joins an account without the app, only in the development build: `npm run try` in the `server` folder prints the token.

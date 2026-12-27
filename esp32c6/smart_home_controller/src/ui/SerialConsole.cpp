@@ -56,7 +56,6 @@ void SerialConsole::help() {
       "  learn <n> <up|stop|down>          learn a remote button; 'learn cancel'\n"
       "  status | rf | log                 show state, the receiver and its codes, recent log\n"
       "  pins                              relay / button / receiver pins: set level vs. real level\n"
-      "  wiring [confirm]                  relay pins and polarity; 'confirm' when they are right\n"
       "  config                            print the configuration (JSON)\n"
       "  set <json>                        merge JSON into the configuration\n"
       "                                    e.g. set {\"shutters\":[{\"travel_up_s\":24.5}]}\n"
@@ -128,13 +127,12 @@ void SerialConsole::status() {
 // level (Arduino's OUTPUT mode keeps the input enabled).
 void SerialConsole::pins() {
   auto level = [](int8_t pin) { return digitalRead(pin) == HIGH ? "HIGH" : "LOW "; };
-  auto relay = [this](const char* device, const char* name, int8_t pin, bool on, bool activeHigh) {
+  auto relay = [this](const char* device, const char* name, int8_t pin, bool on) {
     if (pin == kNoPin) return;
-    const bool wantHigh = on == activeHigh;
     const bool isHigh = digitalRead(pin) == HIGH;
     io_->printf("  %s %-4s relay  GPIO %2d  set %-3s -> should be %s, reads %s%s\n", device, name, pin, on ? "ON" : "OFF",
-                wantHigh ? "HIGH" : "LOW ", isHigh ? "HIGH" : "LOW ",
-                wantHigh == isHigh ? "" : "  <-- MISMATCH: pin held from outside (wiring / short)");
+                on ? "HIGH" : "LOW ", isHigh ? "HIGH" : "LOW ",
+                on == isHigh ? "" : "  <-- MISMATCH: pin held from outside (wiring / short)");
   };
   auto button = [this, level](const char* device, const char* name, int8_t pin) {
     if (pin == kNoPin) return;
@@ -144,15 +142,15 @@ void SerialConsole::pins() {
   for (const Device* d = Device::first(); d; d = d->next()) {
     if (const Light* light = Light::at(d->index())) {
       const LightConfig& l = light->config();
-      relay(l.name, "", l.relayPin, light->on(), l.relayActiveHigh);
+      relay(l.name, "", l.relayPin, light->on());
       button(l.name, "", l.buttonPin);
       continue;
     }
     const Shutter* shutter = Shutter::at(d->index());
     const ShutterConfig& s = shutter->config();
     const Direction on = shutter->relays().activeDirection();
-    relay(s.name, "up", s.relay.upPin, on == Direction::Up, s.relay.upActiveHigh);
-    relay(s.name, "down", s.relay.downPin, on == Direction::Down, s.relay.downActiveHigh);
+    relay(s.name, "up", s.relay.upPin, on == Direction::Up);
+    relay(s.name, "down", s.relay.downPin, on == Direction::Down);
     button(s.name, "up", s.buttons.up);
     button(s.name, "stop", s.buttons.stop);
     button(s.name, "down", s.buttons.down);
@@ -166,37 +164,6 @@ void SerialConsole::pins() {
   }
   if (ctx_.cfg->rf.rxPin != kNoPin)
     io_->printf("  RF receiver DATA      GPIO %2d  reads %s\n", ctx_.cfg->rf.rxPin, level(ctx_.cfg->rf.rxPin));
-}
-
-void SerialConsole::wiring(const char* arg) {
-  bool known = true;
-  for (const Device* d = Device::first(); d; d = d->next()) known &= ctx_.store->wiringKnown(d->index());
-  if (arg && !strcasecmp(arg, "confirm")) {
-    if (known) {
-      io_->println("Already confirmed.");
-    } else if (ctx_.store->confirmWiring(*ctx_.cfg)) {
-      io_->println("Confirmed, restarting.");
-      System::scheduleRestart(500, "wiring confirmed");
-    } else {
-      io_->println("Could not be saved.");
-    }
-    return;
-  }
-  for (const Device* d = Device::first(); d; d = d->next()) {
-    const uint8_t i = d->index();
-    const char* state = ctx_.store->wiringKnown(i) ? "confirmed" : "NOT confirmed";
-    if (Light::at(i)) {
-      const LightConfig& l = ctx_.cfg->lights[i];
-      io_->printf("  %u light relay GPIO %d, on = %s | %s\n", d->number(), l.relayPin, l.relayActiveHigh ? "HIGH" : "LOW", state);
-      continue;
-    }
-    const RelayConfig& r = ctx_.cfg->shutters[i].relay;
-    io_->printf("  %u UP relay GPIO %d, on = %s | DOWN relay GPIO %d, on = %s | %s\n", d->number(), r.upPin,
-                r.upActiveHigh ? "HIGH" : "LOW", r.downPin, r.downActiveHigh ? "HIGH" : "LOW", state);
-  }
-  io_->println(known ? "Confirmed: the relays are in use."
-                     : "NOT confirmed: those relays are not driven. Compare with the relay modules, correct with 'set', then "
-                       "type 'wiring confirm'.");
 }
 
 void SerialConsole::rf() {
@@ -317,12 +284,12 @@ void SerialConsole::execute(char* line) {
   } else if ((!strcasecmp(cmd, "open") || !strcasecmp(cmd, "close") || !strcasecmp(cmd, "stop")) &&
              parseAction(cmd, action)) {
     if (parseShutter(next(), index) && !ctx_.shutters->command(index, action, 0, CommandSource::Serial))
-      io_->println("Not done (see the log; 'wiring' and 'status' may help)");
+      io_->println("Not done (see the log; 'status' may help)");
   } else if ((!strcasecmp(cmd, "on") || !strcasecmp(cmd, "off")) && parseAction(cmd, action)) {
     const char* n = next();
     Light* light = n ? Light::at(atoi(n) - 1) : nullptr;
     if (!light) io_->printf("No light %s (see 'status')\n", n ? n : "");
-    else if (!light->command(action, 0, CommandSource::Serial)) io_->println("Not done (see the log; 'wiring' may help)");
+    else if (!light->command(action, 0, CommandSource::Serial)) io_->println("Not done (see the log)");
   } else if (!strcasecmp(cmd, "pos") || !strcasecmp(cmd, "calibrate")) {
     const bool calibrate = !strcasecmp(cmd, "calibrate");
     if (!parseShutter(next(), index)) return;
@@ -361,8 +328,6 @@ void SerialConsole::execute(char* line) {
     clients(next());
   } else if (!strcasecmp(cmd, "pins")) {
     pins();
-  } else if (!strcasecmp(cmd, "wiring")) {
-    wiring(next());
   } else if (!strcasecmp(cmd, "status")) {
     status();
   } else if (!strcasecmp(cmd, "rf")) {

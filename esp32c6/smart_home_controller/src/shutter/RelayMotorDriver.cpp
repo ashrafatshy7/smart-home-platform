@@ -36,9 +36,9 @@ uint32_t RelayMotorDriver::deadTimeMs() const { return cfg_.deadTimeMs > kMinDea
 
 // gpio_set_level, not digitalWrite: the Arduino core ignores digitalWrite until
 // pinMode was called, and the "off" level must be there before the pin drives.
-void RelayMotorDriver::write(int8_t pin, bool activeHigh, bool on) {
+void RelayMotorDriver::write(int8_t pin, bool on) {
   if (pin == kNoPin) return;
-  gpio_set_level(static_cast<gpio_num_t>(pin), (on == activeHigh) ? 1 : 0);
+  gpio_set_level(static_cast<gpio_num_t>(pin), on ? 1 : 0);
 }
 
 bool RelayMotorDriver::begin() {
@@ -82,8 +82,7 @@ bool RelayMotorDriver::begin() {
       SC_LOGE(kTag, "%s: no safety timer; only the main loop limits the relay time", name_);
     }
   }
-  SC_LOGI(kTag, "%s: UP relay GPIO %d (on %s), DOWN relay GPIO %d (on %s), dead time %lu ms", name_, cfg_.upPin,
-          cfg_.upActiveHigh ? "HIGH" : "LOW", cfg_.downPin, cfg_.downActiveHigh ? "HIGH" : "LOW",
+  SC_LOGI(kTag, "%s: UP relay GPIO %d, DOWN relay GPIO %d, dead time %lu ms", name_, cfg_.upPin, cfg_.downPin,
           static_cast<unsigned long>(deadTimeMs()));
   return true;
 }

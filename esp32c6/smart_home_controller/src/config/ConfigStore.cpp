@@ -266,20 +266,6 @@ class PinUsage {
 String shutterPath(uint8_t index) { return String("shutters[") + (index + 1) + "]"; }
 String lightPath(uint8_t index) { return String("lights[") + (index + 1) + "]"; }
 
-DeviceMask presentShutters(const AppConfig& c) {
-  DeviceMask mask = 0;
-  for (uint8_t i = 0; i < kMaxDevices; ++i)
-    if (c.shutters[i].present) mask |= DeviceMask{1} << i;
-  return mask;
-}
-
-DeviceMask presentDevices(const AppConfig& c) {
-  DeviceMask mask = presentShutters(c);
-  for (uint8_t i = 0; i < kMaxDevices; ++i)
-    if (c.lights[i].present) mask |= DeviceMask{1} << i;
-  return mask;
-}
-
 // Pins from the constructors that cannot be used (taken, or not on this chip) are a
 // mistake in the sketch, not in the settings: only that device is left out, everything
 // else keeps working. The devices that are not in `mayLeave` get their pins first.
@@ -346,8 +332,6 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
     JsonObject rl = o["relay"].to<JsonObject>();
     rl["up_pin"] = s.relay.upPin;
     rl["down_pin"] = s.relay.downPin;
-    rl["up_active_high"] = s.relay.upActiveHigh;
-    rl["down_active_high"] = s.relay.downActiveHigh;
     rl["dead_time_ms"] = s.relay.deadTimeMs;
 
     JsonObject btn = o["buttons"].to<JsonObject>();
@@ -378,7 +362,6 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
     o["name"] = s.name;
     JsonObject rl = o["relay"].to<JsonObject>();
     rl["pin"] = s.relayPin;
-    rl["active_high"] = s.relayActiveHigh;
     o["button"] = s.buttonPin;
   }
 
@@ -534,14 +517,6 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
         Reader rl = o.child("relay");
         rl.integer("up_pin", s.relay.upPin, -1, 63);
         rl.integer("down_pin", s.relay.downPin, -1, 63);
-        // Before 1.2.3 one setting covered both relays.
-        bool both = s.relay.upActiveHigh;
-        if (rl.has("active_high")) {
-          rl.boolean("active_high", both);
-          s.relay.upActiveHigh = s.relay.downActiveHigh = both;
-        }
-        rl.boolean("up_active_high", s.relay.upActiveHigh);
-        rl.boolean("down_active_high", s.relay.downActiveHigh);
         rl.integer("dead_time_ms", s.relay.deadTimeMs, 0, 10000);
 
         Reader btn = o.child("buttons");
@@ -580,7 +555,6 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
         o.text("name", l.name, sizeof(l.name));
         Reader rl = o.child("relay");
         rl.integer("pin", l.relayPin, -1, 63);
-        rl.boolean("active_high", l.relayActiveHigh);
         o.integer("button", l.buttonPin, -1, 63);
       }
     }
@@ -669,18 +643,14 @@ static bool readStored(std::unique_ptr<char[]>& buf, size_t& len, String& messag
   return ok;
 }
 
-// This entry of the shutters list says how the relays are wired: every pin and polarity.
+// This entry of the shutters list has the pins of both relays.
 static bool describesRelays(JsonObjectConst shutter) {
   JsonObjectConst r = shutter["relay"];
-  if (r["up_pin"].isNull() || r["down_pin"].isNull()) return false;
-  return !r["active_high"].isNull() || (!r["up_active_high"].isNull() && !r["down_active_high"].isNull());
+  return !r["up_pin"].isNull() && !r["down_pin"].isNull();
 }
 
 // The same for an entry of the lights list.
-static bool describesRelay(JsonObjectConst light) {
-  JsonObjectConst r = light["relay"];
-  return !r["pin"].isNull() && !r["active_high"].isNull();
-}
+static bool describesRelay(JsonObjectConst light) { return !light["relay"]["pin"].isNull(); }
 
 // The constructor pins that these settings were stored with.
 static bool storedCodePins(JsonObjectConst shutter, uint8_t index, Relays& relays, Buttons& buttons) {
@@ -692,12 +662,12 @@ static bool storedCodePins(JsonObjectConst shutter, uint8_t index, Relays& relay
 }
 
 // `loaded` has the stored settings on top of `base` (the constructors and the second copy
-// of the wiring). Stored pins count only while the constructor is still the one they
+// of the pins). Stored pins count only while the constructor is still the one they
 // were stored with; otherwise the pins of `base` are used.
-// known: gets the devices whose wiring the settings say. Returns the devices whose pins
-// are not from these settings.
-static DeviceMask adoptStoredPins(JsonObjectConst root, const AppConfig& base, AppConfig& loaded, DeviceMask baseKnown,
-                                  DeviceMask& known) {
+// stored: gets the devices whose relay pins are in the settings. Returns the devices whose
+// pins are not from these settings.
+static DeviceMask adoptStoredPins(JsonObjectConst root, const AppConfig& base, AppConfig& loaded,
+                                  DeviceMask& stored) {
   DeviceMask other = 0;
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     ShutterConfig& s = loaded.shutters[i];
@@ -718,15 +688,10 @@ static DeviceMask adoptStoredPins(JsonObjectConst root, const AppConfig& base, A
       const RelayConfig& b = base.shutters[i].relay;
       s.relay.upPin = b.upPin;
       s.relay.downPin = b.downPin;
-      if (baseKnown & bit) {
-        s.relay.upActiveHigh = b.upActiveHigh;
-        s.relay.downActiveHigh = b.downActiveHigh;
-      } else {
-        SC_LOGW(kTag, "Shutter %u has other relay pins in the sketch than before", i + 1);
-      }
+      SC_LOGW(kTag, "Shutter %u has other relay pins in the sketch than before", i + 1);
       other |= bit;
-    } else if (describesRelays(o) && (o["wiring_known"] | (root["wiring_known"] | true))) {
-      known |= bit;
+    } else if (describesRelays(o)) {
+      stored |= bit;
     }
   }
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
@@ -746,49 +711,36 @@ static DeviceMask adoptStoredPins(JsonObjectConst root, const AppConfig& base, A
     }
     if ((p[0] | kNoPin) != l.codeRelay.pin) {
       l.relayPin = b.relayPin;
-      if (baseKnown & bit) l.relayActiveHigh = b.relayActiveHigh;
-      else SC_LOGW(kTag, "Light %u has another relay pin in the sketch than before", i + 1);
+      SC_LOGW(kTag, "Light %u has another relay pin in the sketch than before", i + 1);
       other |= bit;
-    } else if (describesRelay(o) && (o["wiring_known"] | false)) {
-      known |= bit;
+    } else if (describesRelay(o)) {
+      stored |= bit;
     }
   }
   return other;
-}
-
-static void warnUnknownWiring(const AppConfig& cfg, DeviceMask known) {
-  for (uint8_t i = 0; i < kMaxDevices; ++i) {
-    if (known >> i & 1) continue;
-    if (cfg.shutters[i].present)
-      SC_LOGE(kTag, "Shutter %u: the wiring of its relays is not known, they stay off (serial: wiring)", i + 1);
-    if (cfg.lights[i].present)
-      SC_LOGE(kTag, "Light %u: the wiring of its relay is not known, it stays off (serial: wiring)", i + 1);
-  }
 }
 
 bool ConfigStore::load(AppConfig& cfg) {
   makeDefaultConfig(cfg);
   lastLoadOk_ = false;
   loadMessages_ = "";
-  // Below the settings: whatever happens to them, the wiring stays right.
-  wiringKnown_ = WiringStore::load(cfg);
-  const bool ok = loadStored(cfg);
+  // Below the settings: whatever happens to them, the pins stay right.
+  DeviceMask stored = WiringStore::load(cfg);
+  const bool ok = loadStored(cfg, stored);
   if (!ok) {
     // The pins of the constructors were not checked yet.
     String left;
-    leaveOutConflicts(cfg, ~wiringKnown_, left);
+    leaveOutConflicts(cfg, ~stored, left);
     if (left.length()) {
       SC_LOGE(kTag, "%s", left.c_str());
       addLine(loadMessages_, left);
     }
   }
-  wiringKnown_ &= presentDevices(cfg);
-  if (ok && wiringKnown_) WiringStore::save(cfg, wiringKnown_);  // also the first start after an update
-  warnUnknownWiring(cfg, wiringKnown_);
+  if (ok) WiringStore::save(cfg);  // also the first start after an update
   return ok;
 }
 
-bool ConfigStore::loadStored(AppConfig& cfg) {
+bool ConfigStore::loadStored(AppConfig& cfg, DeviceMask& stored) {
   std::unique_ptr<char[]> buf;
   size_t len;
   if (!readStored(buf, len, loadMessages_)) return false;
@@ -819,13 +771,13 @@ bool ConfigStore::loadStored(AppConfig& cfg) {
   }
   String errors, warnings, left;
   fromJson(doc.as<JsonObjectConst>(), *loaded, errors);
-  DeviceMask known = wiringKnown_;
-  const DeviceMask other = adoptStoredPins(doc.as<JsonObjectConst>(), cfg, *loaded, wiringKnown_, known);
+  DeviceMask all = stored;
+  const DeviceMask other = adoptStoredPins(doc.as<JsonObjectConst>(), cfg, *loaded, all);
   leaveOutConflicts(*loaded, other, left);
   validate(*loaded, errors, warnings);
   if (errors.length() == 0) {
     cfg = *loaded;
-    wiringKnown_ = known;
+    stored = all;
     lastLoadOk_ = left.length() == 0;
     loadMessages_ = left;
     if (left.length()) SC_LOGE(kTag, "%s", left.c_str());
@@ -837,21 +789,21 @@ bool ConfigStore::loadStored(AppConfig& cfg) {
   }
 
   // Keep the controller reachable: keep the network settings, reset the hardware
-  // part. The wiring comes from its own copy, or from these settings when that
+  // part. The pins come from their own copy, or from these settings when that
   // part of them is complete and valid.
   SC_LOGE(kTag, "Stored configuration is invalid:\n%s", errors.c_str());
-  const DeviceMask described = known & ~wiringKnown_;
+  const DeviceMask described = all & ~stored;
   std::unique_ptr<AppConfig> next(new (std::nothrow) AppConfig(cfg));
   if (next && described && errors.indexOf(".relay.") < 0) {
-    WiringStore::copy(*loaded, *next, described, wiringKnown_ == 0);
+    WiringStore::copy(*loaded, *next, described, stored == 0);
     String e, w;
     if (validate(*next, e, w)) {
       cfg = *next;
-      wiringKnown_ = known;
-      WiringStore::save(cfg, wiringKnown_);
+      stored = all;
+      WiringStore::save(cfg);
     }
   }
-  leaveOutConflicts(cfg, ~wiringKnown_, left = "");
+  leaveOutConflicts(cfg, ~stored, left = "");
   if (next) {
     *next = cfg;
     next->device = loaded->device;
@@ -879,7 +831,6 @@ bool ConfigStore::saveJson(const AppConfig& cfg) {
     const ShutterConfig& s = cfg.shutters[i];
     if (!s.present) continue;
     JsonObject o = doc["shutters"][i];
-    o["wiring_known"] = wiringKnown(i);
     JsonArray p = o["code_pins"].to<JsonArray>();
     for (int8_t pin : {s.codeRelays.up, s.codeRelays.down, s.codeButtons.up, s.codeButtons.stop, s.codeButtons.down}) p.add(pin);
   }
@@ -887,12 +838,10 @@ bool ConfigStore::saveJson(const AppConfig& cfg) {
     const LightConfig& l = cfg.lights[i];
     if (!l.present) continue;
     JsonObject o = doc["lights"][i];
-    o["wiring_known"] = wiringKnown(i);
     JsonArray p = o["code_pins"].to<JsonArray>();
     p.add(l.codeRelay.pin);
     p.add(l.codeButton.pin);
   }
-  doc["wiring_known"] = (presentShutters(cfg) & ~wiringKnown_) == 0;  // what firmware 3.3 reads
   String text;
   serializeJson(doc, text);
   // Out of memory leaves parts out: never store that over good settings.
@@ -919,20 +868,9 @@ bool ConfigStore::saveJson(const AppConfig& cfg) {
 bool ConfigStore::save(const AppConfig& cfg) {
   if (!saveJson(cfg)) return false;
   // Second: after a power cut in between, the next start repairs the copy.
-  if (wiringKnown_) WiringStore::save(cfg, wiringKnown_);
+  WiringStore::save(cfg);
   ++revision_;
   return true;
-}
-
-bool ConfigStore::confirmWiring(const AppConfig& cfg) { return saveConfirmed(cfg, presentDevices(cfg)); }
-
-// Saves cfg, and from now on the wiring of these devices counts as known.
-bool ConfigStore::saveConfirmed(const AppConfig& cfg, DeviceMask known) {
-  const DeviceMask before = wiringKnown_;
-  wiringKnown_ = known;
-  if (save(cfg)) return true;
-  wiringKnown_ = before;
-  return false;
 }
 
 void ConfigStore::erase() {
@@ -941,7 +879,7 @@ void ConfigStore::erase() {
     prefs.clear();
     prefs.end();
   }
-  SC_LOGW(kTag, "Stored configuration erased (pins and relay polarity are kept)");
+  SC_LOGW(kTag, "Stored configuration erased (the pins are kept)");
 }
 
 void ConfigStore::copyLiveSettings(const AppConfig& from, AppConfig& to) {
@@ -1000,13 +938,7 @@ bool ConfigStore::applyPatch(AppConfig& cfg, JsonVariantConst patch, String& err
     addLine(errors, "out of memory");
     return false;
   }
-  // A patch with the pins and polarity of a device's relays says how it is wired.
-  DeviceMask known = wiringKnown_;
-  for (uint8_t i = 0; i < kMaxDevices; ++i)
-    if ((next->shutters[i].present && describesRelays(patch["shutters"][i])) ||
-        (next->lights[i].present && describesRelay(patch["lights"][i])))
-      known |= DeviceMask{1} << i;
-  if (!saveConfirmed(*next, known)) {
+  if (!save(*next)) {
     addLine(errors, "could not write the configuration to flash");
     return false;
   }

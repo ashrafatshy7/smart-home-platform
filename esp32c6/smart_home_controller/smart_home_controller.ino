@@ -45,10 +45,10 @@ using sc::Shutter;
 //     Relay     GPIO of the relay
 //     Button    GPIO of a push button that switches the light on and off; can be left out
 //
-// New relay pins stay switched off until the wiring was confirmed: type "wiring" in the
-// serial monitor. Which pins can be used: README.md.
+// HIGH switches every relay on: use high-level trigger relay modules only. Which pins can be
+// used: README.md.
 static Shutter shutter1(1, Relays{0, 1}, Buttons{18, 19, 20});
-// static Light light1(3, Relay{3}, Button{6});  // a light between the two shutters: set its pins, remove the //
+static Light light1(3, Relay{3}, Button{6});
 static Shutter shutter2(2, Relays{10, 11}, Buttons{21, 23});
 
 // The buttons that start the Wi-Fi setup of this board: one GPIO, or two that are held

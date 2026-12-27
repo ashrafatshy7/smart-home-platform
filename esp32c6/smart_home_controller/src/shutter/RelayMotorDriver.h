@@ -1,6 +1,5 @@
 #pragma once
-// Two relays per motor: one for UP, one for DOWN. Each relay has its own on-level,
-// so high- and low-level trigger modules can be mixed.
+// Two relays per motor: one for UP, one for DOWN. HIGH switches a relay on.
 //  * Interlock: the two relays are never on together (break before make).
 //  * Dead time: when reversing, both stay off for dead_time_ms first.
 //    It is measured from the moment the relay really went off (millis() at the
@@ -40,9 +39,9 @@ class RelayMotorDriver : public MotorDriver {
   static void onTimer(void* self);
   void drive(Direction d);
   uint32_t deadTimeMs() const;
-  void write(int8_t pin, bool activeHigh, bool on);
-  void writeUp(bool on) { write(cfg_.upPin, cfg_.upActiveHigh, on); }
-  void writeDown(bool on) { write(cfg_.downPin, cfg_.downActiveHigh, on); }
+  void write(int8_t pin, bool on);
+  void writeUp(bool on) { write(cfg_.upPin, on); }
+  void writeDown(bool on) { write(cfg_.downPin, on); }
 
   RelayConfig cfg_{};
   uint32_t maxOnMs_ = 0;

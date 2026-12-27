@@ -221,13 +221,13 @@ bool HaBridge::publishDiscoveryItem(uint16_t n) {
   size_t retired;
   const ha::Retired* re = ha::retiredEntities(retired);
   for (size_t k = 0; k < retired; ++k) {
-    const uint16_t copies = re[k].perShutter ? kMaxDevices : 1;
+    const uint16_t copies = re[k].list ? kMaxDevices : 1;
     if (n >= copies) {
       n -= copies;
       continue;
     }
     char id[48];
-    if (re[k].perShutter) snprintf(id, sizeof(id), "s%u_%s", static_cast<unsigned>(n + 1), re[k].id);
+    if (re[k].list) snprintf(id, sizeof(id), "%c%u_%s", re[k].list, static_cast<unsigned>(n + 1), re[k].id);
     else strlcpy(id, re[k].id, sizeof(id));
     clearDiscovery(re[k].component, id);
     return true;

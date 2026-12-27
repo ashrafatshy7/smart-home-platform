@@ -24,17 +24,16 @@ Record the phone models and OS versions. Use a 2.4 GHz network.
 
 ## 1. Safety first (relays without motors)
 
-- [ ] Relay polarity settings match each relay module (see the firmware README) before any motor is connected.
+- [ ] Every relay module is high-level triggered (see the firmware README), and all relay LEDs are off after the start, before any motor is connected.
 - [ ] Press UP then DOWN quickly on one shutter: the UP relay drops, both stay off for the reverse delay, then DOWN. Never both on (check the relay LEDs, or a meter).
 - [ ] Hold both STOP buttons: both shutters stop **immediately** at press, before any timing starts.
 - [ ] During EZ mode and AP mode, no relay switches unless a button, remote or app command asks for it.
 - [ ] Power-cycle during a movement: after boot no relay is on.
 
 New in 3.3, **motors disconnected**, watching the relay LEDs or a meter:
-- [ ] First start after the update: `wiring` says "Confirmed" and shows the real polarity of every relay.
 - [ ] `restart` during a movement: both relays off before the restart, and none clicks during the start.
 - [ ] Upload over Wi-Fi during a movement: the relay goes off before the upload starts. Cancel an upload: the buttons work again.
-- [ ] Factory reset (BOOT 10 s): `wiring` still shows the same polarity, and no relay is on.
+- [ ] Factory reset (BOOT 10 s): no relay is on.
 - [x] (2026-12-26) Power cut during a movement: `status` says "unknown"; *Close* runs the full time; afterwards the position is known.
 - [x] (2026-12-26) 50 % while unknown: fully up, a pause, then down to about 50 %.
 - [ ] STOP held: app, remote and Home Assistant cannot move that shutter; the other one can.
@@ -44,21 +43,19 @@ New in 3.3, **motors disconnected**, watching the relay LEDs or a meter:
 - [ ] Type in the serial monitor while the controller starts: afterwards the console still answers.
 
 New in 3.4, **motors disconnected**:
-- [ ] First start after the update from 3.3: `wiring` says "confirmed" for both shutters, with the same polarity as before.
-- [ ] Add a third shutter in the sketch: the first two work, the third stays off until `wiring confirm`.
-- [ ] Change the relay pins of a shutter in the sketch: only that shutter stays off until `wiring confirm`.
+- [ ] Add a third shutter in the sketch: all three work after the upload.
+- [ ] Change the relay pins of a shutter in the sketch: it works on the new pins, the others as before.
 - [ ] A sketch with one shutter and `Pairing pairing(19)`: buttons, app and remote work; holding its STOP button 5 s / 10 s starts EZ / AP mode.
 - [ ] `Pairing pairing(9)`: BOOT held 5.5 s and released starts EZ mode; held 10 s is the factory reset, and AP mode opens after the restart. The STOP buttons only stop.
 - [x] (2026-12-27) A shutter with `Buttons{21, 23}`: UP starts it on the release, UP again stops it, DOWN while it goes up reverses it after the pause; the same the other way round.
 - [ ] With `Pairing pairing(21, 23)` as well: hold both 5.5 s / 10 s, also with the second button 2 s later: **no relay clicks**, and EZ / AP mode starts. While the shutter moves: it stops at the first button and stays there.
 
 New in 3.5, **motors disconnected**:
-- [ ] First start after the update from 3.4: `wiring` says "confirmed" for the shutters, with the same polarity; names, travel times and positions are the same.
-- [ ] Add a light line between the two shutters: the shutters work, the light stays off until `wiring confirm`. `status`, `wiring` and the app show shutter, light, shutter.
+- [ ] First start after the update from 3.4: no relay is on; names, travel times and positions are the same.
+- [ ] Add a light line between the two shutters: the shutters and the light work. `status` and the app show shutter, light, shutter.
 - [ ] The light's button: each press switches it, once, also a long one. The app and Home Assistant follow within about a second.
 - [ ] Light on, then a power cut and `restart`: it is off afterwards, and its relay does not click during the start; Home Assistant's history shows no switch-on.
 - [ ] "Close all" in the app: the shutters close, the light stays as it was.
-- [ ] A relay module that switches on LOW: after `set {"lights":[…{"relay":{"active_high":false}}]}` it is off when the app says off, also during the start.
 - [ ] Move the light line to the top and upload: the app shows light, shutter, shutter; names and settings stay with their devices.
 - [ ] A sketch with lights only: the app shows no shutter buttons ("open all") for this board.
 

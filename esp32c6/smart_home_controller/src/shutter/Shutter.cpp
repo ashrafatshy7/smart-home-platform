@@ -50,11 +50,7 @@ bool Shutter::begin(const Context& ctx) {
   if (!prefsOk_) SC_LOGE(kTag, "Cannot open NVS: positions are not kept across restarts");
 
   relays_.configure(cfg_->relay, relayMaxOnMs(), cfg_->name);
-  // Unknown wiring: the pins are not touched at all. A guess could switch both
-  // relays of a motor on.
-  const bool known = ctx.store->wiringKnown(index());
-  relaysOk_ = known && relays_.begin();
-  if (!known) SC_LOGE(kTag, "%u: blocked, the wiring is not confirmed (serial: wiring)", number());
+  relaysOk_ = relays_.begin();
 
   const Key k(index());
   const float pos = prefsOk_ && prefs_.isKey(k.text) ? prefs_.getFloat(k.text, NAN) : NAN;
@@ -105,10 +101,7 @@ bool Shutter::command(DeviceAction action, float position, CommandSource source)
     return false;
   }
   if (!relaysOk_) {
-    const RelayConfig& r = cfg_->relay;
-    SC_LOGW(kTag, "%u: ignored %s, %s", number(), toString(action),
-            r.upPin == kNoPin || r.downPin == kNoPin ? "a relay pin is not set"
-                                                     : "the wiring is not confirmed (serial: wiring)");
+    SC_LOGW(kTag, "%u: ignored %s, a relay pin is not set", number(), toString(action));
     return false;
   }
   if (action == DeviceAction::Stop) {

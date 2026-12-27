@@ -89,7 +89,6 @@ static void sketch(std::vector<Line> lines) {
     else devices.emplace_back(new FakeShutter(l.number, l.relays, l.buttons));
   }
 }
-static bool known(const ConfigStore& s) { return s.wiringKnownMask() == 3; }  // of both shutters
 
 static bool patch(ConfigStore& store, AppConfig& cfg, const char* json, String& errors, String& warnings) {
   JsonDocument doc;
@@ -207,10 +206,9 @@ static void testShutterList() {
   CHECK(patch(store, cfg, R"({"shutters":[{"name":"Kitchen"}]})", e, w));
   CHECK(strcmp(cfg.shutters[0].name, "Kitchen") == 0);
   CHECK(strcmp(cfg.shutters[1].name, "Shutter 2") == 0);
-  // What Home Assistant sends for a shutter 2 switch.
-  CHECK(patch(store, cfg, R"({"shutters":[{},{"relay":{"up_active_high":false}}]})", e, w));
-  CHECK(!cfg.shutters[1].relay.upActiveHigh && cfg.shutters[1].relay.downActiveHigh);
-  CHECK(cfg.shutters[0].relay.upActiveHigh && cfg.shutters[0].relay.downActiveHigh);
+  // What Home Assistant sends for a setting of shutter 2.
+  CHECK(patch(store, cfg, R"({"shutters":[{},{"relay":{"dead_time_ms":700}}]})", e, w));
+  CHECK(cfg.shutters[1].relay.deadTimeMs == 700 && cfg.shutters[0].relay.deadTimeMs == 500);
   CHECK(patch(store, cfg, R"({"rf":{"rx_pin":-1}})", e, w));
   CHECK(cfg.rf.rxPin == kNoPin);
 
@@ -236,15 +234,18 @@ static void testShutterList() {
   CHECK(v2cfg.rf.rxPin == 7);
   CHECK(v2cfg.shutters[0].travelUpMs == 30000);
 
-  // Version 3 had one active_high for both relays of a shutter.
-  AppConfig v3cfg;
+  // Up to 3.5 the on-level of a relay was a setting: ignored, and not written any more.
+  AppConfig v3cfg, def;
   makeDefaultConfig(v3cfg);
-  JsonDocument v3;
-  deserializeJson(v3, R"({"version":3,"shutters":[{"relay":{"active_high":false}},{"relay":{"active_high":true}}]})");
+  makeDefaultConfig(def);
+  JsonDocument v3, out;
+  deserializeJson(v3, R"({"version":3,"shutters":[{"relay":{"active_high":false}},{"relay":{"up_active_high":false}}]})");
   ConfigStore::fromJson(v3.as<JsonObjectConst>(), v3cfg, e);
-  CHECK(e.length() == 0);
-  CHECK(!v3cfg.shutters[0].relay.upActiveHigh && !v3cfg.shutters[0].relay.downActiveHigh);
-  CHECK(v3cfg.shutters[1].relay.upActiveHigh && v3cfg.shutters[1].relay.downActiveHigh);
+  CHECK(e.length() == 0 && memcmp(&v3cfg, &def, sizeof(def)) == 0);
+  ConfigStore::toJson(v3cfg, out.to<JsonObject>(), false);
+  String text;
+  serializeJson(out, text);
+  CHECK(!strstr(text.c_str(), "active_high") && !strstr(text.c_str(), "wiring_known"));
 }
 
 static void testRestartNeeded() {
@@ -264,8 +265,6 @@ static void testRestartNeeded() {
   CHECK(!after([](AppConfig& c) { c.led.brightness = 3; }));
   CHECK(!after([](AppConfig& c) { c.device.logLevel = 0; }));
   CHECK(after([](AppConfig& c) { c.shutters[0].relay.upPin = 5; }));
-  CHECK(after([](AppConfig& c) { c.shutters[0].relay.upActiveHigh = false; }));
-  CHECK(after([](AppConfig& c) { c.shutters[1].relay.downActiveHigh = false; }));
   CHECK(after([](AppConfig& c) { strcpy(c.mqtt.host, "10.0.0.2"); }));
   CHECK(after([](AppConfig& c) { c.rf.rxPin = kNoPin; }));
 }
@@ -325,12 +324,13 @@ static void testHaEntities() {
   for (size_t i = 0; i < n; ++i) check(de[i], -1);
 
   // A retired entity id must never be one that is still published.
-  size_t retired, shutterCount;
+  size_t retired, shutterCount, lightCount;
   const ha::Retired* re = ha::retiredEntities(retired);
   se = ha::shutterEntities(shutterCount);
+  le = ha::lightEntities(lightCount);
   for (size_t r = 0; r < retired; ++r) {
-    const ha::Entity* list = re[r].perShutter ? se : de;
-    const size_t count = re[r].perShutter ? shutterCount : n;
+    const ha::Entity* list = re[r].list == 's' ? se : re[r].list == 'l' ? le : de;
+    const size_t count = re[r].list == 's' ? shutterCount : re[r].list == 'l' ? lightCount : n;
     for (size_t i = 0; i < count; ++i) CHECK(strcmp(list[i].id, re[r].id) != 0);
   }
   sketch({k1, k2});
@@ -350,20 +350,25 @@ static void testCorruptStorage() {
   CHECK(memcmp(&cfg, &def, sizeof(cfg)) == 0);
 }
 
-static bool shutter1UpLow(const AppConfig& c) {
-  return !c.shutters[0].relay.upActiveHigh && c.shutters[0].relay.downActiveHigh && c.shutters[1].relay.upActiveHigh;
+static bool pinsAre(const ShutterConfig& s, Relays r, Buttons b) {
+  return s.relay.upPin == r.up && s.relay.downPin == r.down && s.buttons == b;
 }
 
-static void testWiring() {
-  printf("Pins and relay polarity survive an update, a factory reset and damaged settings\n");
-  // The settings of firmware 3.2.3: polarity set, no second copy, an unrelated name.
+static void testPins() {
+  printf("Pins changed in the settings survive an update, a factory reset and damaged settings\n");
+  const Buttons b1{18, 19, 20};
+  // The settings of an older firmware: other relay pins, a relay on LOW, no second copy.
   auto oldBoard = [](const char* extra) {
     Preferences::store().clear();
     AppConfig c;
     makeDefaultConfig(c);
-    c.shutters[0].relay.upActiveHigh = false;
+    c.shutters[0].relay.upPin = 6;
     JsonDocument d;
     ConfigStore::toJson(c, d.to<JsonObject>(), false);
+    d["shutters"][0]["relay"]["up_active_high"] = false;
+    d["shutters"][0]["relay"]["down_active_high"] = true;
+    d["shutters"][0]["wiring_known"] = false;
+    d["wiring_known"] = false;
     JsonDocument more;
     deserializeJson(more, extra);
     for (JsonPairConst kv : more.as<JsonObjectConst>()) d[kv.key()] = kv.value();
@@ -374,171 +379,126 @@ static void testWiring() {
     p.putBytes("json", text.c_str(), text.length());
   };
   AppConfig cfg;
+  String e, w;
   {
     oldBoard("{}");
     ConfigStore s;
-    CHECK(s.load(cfg) && known(s) && shutter1UpLow(cfg));  // the update keeps the motors working
+    CHECK(s.load(cfg) && s.lastLoadOk() && pinsAre(cfg.shutters[0], {6, 1}, b1));
     s.erase();  // factory reset
     ConfigStore after;
-    CHECK(!after.load(cfg) && known(after) && shutter1UpLow(cfg));
+    CHECK(!after.load(cfg) && pinsAre(cfg.shutters[0], {6, 1}, b1));
     CHECK(strcmp(cfg.shutters[0].name, "Shutter 1") == 0);
     Preferences p;
     p.begin("sc_cfg");
     p.putBytes("json", "{not json", 9);
-    CHECK(!after.load(cfg) && known(after) && shutter1UpLow(cfg));
+    CHECK(!after.load(cfg) && pinsAre(cfg.shutters[0], {6, 1}, b1));
+    // A damaged copy is not used.
+    Preferences::store()["sc_hw"]["wiring"][5] ^= 1;
+    CHECK(!after.load(cfg) && pinsAre(cfg.shutters[0], k1.relays, b1));
   }
   {
     // One bad value somewhere else, on the very first start with the new firmware.
     oldBoard(R"({"mqtt":{"port":70000}})");
     ConfigStore s;
-    CHECK(!s.load(cfg) && known(s) && shutter1UpLow(cfg));
+    CHECK(!s.load(cfg) && pinsAre(cfg.shutters[0], {6, 1}, b1));
   }
   {
-    // A stored wiring that is itself wrong is not trusted.
-    oldBoard(R"({"shutters":[{"relay":{"up_pin":18,"down_pin":1,"active_high":true}},{"relay":{"up_pin":10,"down_pin":11,"active_high":true}}]})");
+    // Stored pins that are themselves wrong are not used.
+    oldBoard(R"({"shutters":[{"relay":{"up_pin":18,"down_pin":1}},{"relay":{"up_pin":10,"down_pin":11}}]})");
     ConfigStore s;
-    CHECK(!s.load(cfg) && !known(s));
-  }
-  {
-    // Settings without the relay part do not count as knowing the wiring.
-    Preferences::store().clear();
-    Preferences p;
-    p.begin("sc_cfg");
-    p.putBytes("json", "{}", 2);
-    ConfigStore s;
-    CHECK(s.load(cfg) && !known(s));
-  }
-  {
-    // A new board: unknown, also after other settings were saved; then confirmed.
-    Preferences::store().clear();
-    ConfigStore s;
-    String e, w;
-    CHECK(!s.load(cfg) && !known(s));
-    CHECK(patch(s, cfg, R"({"wifi":{"ssid":"home"},"shutters":[{"relay":{"dead_time_ms":600}}]})", e, w));
-    ConfigStore again;
-    CHECK(again.load(cfg) && !known(again));
-    CHECK(again.confirmWiring(cfg) && known(again));
-    ConfigStore third;
-    CHECK(third.load(cfg) && known(third));
-  }
-  {
-    // A changed polarity reaches the second copy; a damaged copy is not used.
-    Preferences::store().clear();
-    ConfigStore s;
-    String e, w;
-    s.load(cfg);
-    s.confirmWiring(cfg);
-    CHECK(patch(s, cfg, R"({"shutters":[{},{"relay":{"down_active_high":false}}]})", e, w));
-    s.erase();
-    CHECK(!s.load(cfg) && known(s) && !cfg.shutters[1].relay.downActiveHigh);
-    Preferences::store()["sc_hw"]["wiring"][5] ^= 1;
-    CHECK(!s.load(cfg) && !known(s));
+    CHECK(!s.load(cfg) && pinsAre(cfg.shutters[0], k1.relays, b1));
   }
   {
     // A write that fails changes nothing.
     oldBoard("{}");
     ConfigStore s;
-    String e, w;
     s.load(cfg);
     Preferences::failWrites() = true;
-    CHECK(!patch(s, cfg, R"({"shutters":[{"relay":{"up_active_high":true}}]})", e, w));
+    CHECK(!patch(s, cfg, R"({"shutters":[{"relay":{"up_pin":7}}]})", e, w));
     Preferences::failWrites() = false;
-    CHECK(shutter1UpLow(cfg));
-    CHECK(s.load(cfg) && shutter1UpLow(cfg));
+    CHECK(pinsAre(cfg.shutters[0], {6, 1}, b1));
+    CHECK(s.load(cfg) && pinsAre(cfg.shutters[0], {6, 1}, b1));
   }
-}
-
-static bool pinsAre(const ShutterConfig& s, Relays r, Buttons b) {
-  return s.relay.upPin == r.up && s.relay.downPin == r.down && s.buttons == b;
 }
 
 static void testSketchChanges() {
   printf("Lines that are added, changed and removed in the sketch\n");
   AppConfig cfg;
   String e, w;
-  // Both shutters known, down relay of shutter 2 on LOW, with settings of its own.
+  // Both shutters stored, shutter 2 with settings of its own.
   auto board = [&] {
     sketch({k1, k2});
     Preferences::store().clear();
     ConfigStore s;
     s.load(cfg);
-    s.confirmWiring(cfg);
-    CHECK(patch(s, cfg, R"({"shutters":[{"name":"A"},{"name":"B","travel_up_s":31,"relay":{"down_active_high":false}}]})", e, w));
+    CHECK(s.save(cfg));
+    CHECK(patch(s, cfg, R"({"shutters":[{"name":"A"},{"name":"B","travel_up_s":31}]})", e, w));
   };
 
-  {  // One more: it waits for its confirmation, the others go on.
+  {  // One more: works at once, the others go on.
     board();
     sketch({k3, k1, k2});  // in any order
     ConfigStore s;
-    CHECK(s.load(cfg) && s.lastLoadOk() && s.wiringKnownMask() == 3);
+    CHECK(s.load(cfg) && s.lastLoadOk());
     CHECK(cfg.shutters[2].present && pinsAre(cfg.shutters[2], k3.relays, k3.buttons));
     CHECK(strcmp(cfg.shutters[2].name, "Shutter 3") == 0 && strcmp(cfg.shutters[1].name, "B") == 0);
-    CHECK(patch(s, cfg, R"({"shutters":[{},{},{"name":"C"}]})", e, w));  // no confirmation
-    CHECK(s.load(cfg) && s.wiringKnownMask() == 3 && strcmp(cfg.shutters[2].name, "C") == 0);
-    CHECK(patch(s, cfg, R"({"shutters":[{},{},{"relay":{"up_pin":6,"down_pin":7,"up_active_high":false,"down_active_high":true}}]})", e, w));
-    CHECK(s.wiringKnownMask() == 7);
-    s.erase();
-    CHECK(!s.load(cfg) && s.wiringKnownMask() == 7 && !cfg.shutters[2].relay.upActiveHigh);
+    CHECK(patch(s, cfg, R"({"shutters":[{},{},{"name":"C"}]})", e, w));
+    CHECK(s.load(cfg) && strcmp(cfg.shutters[2].name, "C") == 0);
   }
-  {  // Other relay pins: used, but not before they were confirmed. The polarity stays.
+  {  // Other relay pins: used at once.
     board();
     const Line moved{2, {6, 7}, k2.buttons};
     sketch({k1, moved});
     ConfigStore s;
-    CHECK(s.load(cfg) && s.wiringKnownMask() == 1 && pinsAre(cfg.shutters[1], moved.relays, moved.buttons));
-    CHECK(!cfg.shutters[1].relay.downActiveHigh && cfg.shutters[1].travelUpMs == 31000);
-    CHECK(patch(s, cfg, R"({"shutters":[{},{"name":"D"}]})", e, w));
-    CHECK(s.load(cfg) && s.wiringKnownMask() == 1);
-    s.erase();  // a factory reset does not confirm anything either
-    CHECK(!s.load(cfg) && s.wiringKnownMask() == 1 && pinsAre(cfg.shutters[1], moved.relays, moved.buttons));
-    CHECK(s.confirmWiring(cfg) && known(s));
+    CHECK(s.load(cfg) && pinsAre(cfg.shutters[1], moved.relays, moved.buttons));
+    CHECK(cfg.shutters[1].travelUpMs == 31000);
     s.erase();
-    CHECK(!s.load(cfg) && known(s) && pinsAre(cfg.shutters[1], moved.relays, moved.buttons));
+    CHECK(!s.load(cfg) && pinsAre(cfg.shutters[1], moved.relays, moved.buttons));
   }
   {  // Only the second copy is left when the pins change.
     board();
     ConfigStore s;
     s.erase();
     sketch({k1, {2, {6, 7}, k2.buttons}});
-    CHECK(!s.load(cfg) && s.wiringKnownMask() == 1 && cfg.shutters[1].relay.upPin == 6);
+    CHECK(!s.load(cfg) && cfg.shutters[1].relay.upPin == 6);
   }
   {  // Pins changed in the settings stay, until the line in the sketch changes.
     board();
     ConfigStore s;
     s.load(cfg);
     CHECK(patch(s, cfg, R"({"shutters":[{},{"relay":{"up_pin":6,"down_pin":7},"buttons":{"up":3}}]})", e, w));
-    CHECK(s.load(cfg) && known(s) && pinsAre(cfg.shutters[1], {6, 7}, {3, 22, 23}));
+    CHECK(s.load(cfg) && pinsAre(cfg.shutters[1], {6, 7}, {3, 22, 23}));
     s.erase();
-    CHECK(!s.load(cfg) && known(s) && pinsAre(cfg.shutters[1], {6, 7}, {3, 22, 23}));
+    CHECK(!s.load(cfg) && pinsAre(cfg.shutters[1], {6, 7}, {3, 22, 23}));
     sketch({k1, {2, {10, 15}, {21, 22, 23}}});
-    CHECK(!s.load(cfg) && s.wiringKnownMask() == 1 && pinsAre(cfg.shutters[1], {10, 15}, {3, 22, 23}));
+    CHECK(!s.load(cfg) && pinsAre(cfg.shutters[1], {10, 15}, {3, 22, 23}));
   }
   {  // The example for three shutters in README.md.
     board();
     sketch({k1, {2, k2.relays, {21, 22, 4}}, {3, {3, 23}, {5, 6, 7}}});
     ConfigStore s;
-    CHECK(s.load(cfg) && s.lastLoadOk() && known(s) && cfg.shutters[1].buttons.down == 4 && cfg.shutters[2].present);
+    CHECK(s.load(cfg) && s.lastLoadOk() && cfg.shutters[1].buttons.down == 4 && cfg.shutters[2].present);
   }
   {  // Other button pins: nothing dangerous, used at once.
     board();
     sketch({k1, {2, k2.relays, {3, 4, kNoPin}}});
     ConfigStore s;
-    CHECK(s.load(cfg) && known(s) && pinsAre(cfg.shutters[1], k2.relays, {3, 4, kNoPin}));
+    CHECK(s.load(cfg) && pinsAre(cfg.shutters[1], k2.relays, {3, 4, kNoPin}));
   }
   {  // A pin that is taken: only the new shutter is left out, whatever its number.
     board();
     sketch({k1, k2, {3, {6, 18}, {3, 4, 5}}});
     ConfigStore s;
-    CHECK(s.load(cfg) && !s.lastLoadOk() && known(s) && !cfg.shutters[2].present);
+    CHECK(s.load(cfg) && !s.lastLoadOk() && !cfg.shutters[2].present);
     CHECK(strstr(s.loadMessages().c_str(), "Shutter 3 is not used") && strcmp(cfg.shutters[1].name, "B") == 0);
     CHECK(patch(s, cfg, R"({"shutters":[{"name":"still works"}]})", e, w));
 
     sketch({k2});
     Preferences::store().clear();
     s.load(cfg);
-    s.confirmWiring(cfg);
+    CHECK(s.save(cfg));
     sketch({{1, {0, 10}, {18, 19, 20}}, k2});
-    CHECK(s.load(cfg) && s.wiringKnownMask() == 2 && !cfg.shutters[0].present && cfg.shutters[1].present);
+    CHECK(s.load(cfg) && !cfg.shutters[0].present && cfg.shutters[1].present);
 
     sketch({k1, {2, {0, 11}, k2.buttons}, {3, {12, 7}, {3, 4, 5}}});  // on a new board; 12 is USB
     Preferences::store().clear();
@@ -549,7 +509,7 @@ static void testSketchChanges() {
     board();
     sketch({k1, {3, k2.relays, k2.buttons}});
     ConfigStore s;
-    CHECK(s.load(cfg) && s.lastLoadOk() && s.wiringKnownMask() == 1 && !cfg.shutters[1].present && cfg.shutters[2].present);
+    CHECK(s.load(cfg) && s.lastLoadOk() && !cfg.shutters[1].present && cfg.shutters[2].present);
     JsonDocument d;
     ConfigStore::toJson(cfg, d.to<JsonObject>(), false);
     CHECK(d["shutters"].size() == 3 && d["shutters"][1].is<JsonObject>() && d["shutters"][1].size() == 0);
@@ -558,20 +518,20 @@ static void testSketchChanges() {
     CHECK(!patch(s, cfg, R"({"shutters":[{},{},{},{},{},{},{},{},{"name":"9"}]})", e, w));
     CHECK(s.load(cfg) && strcmp(cfg.shutters[2].name, "C") == 0);
   }
-  {  // One shutter, and none.
+  {  // One shutter. And none.
     sketch({k1});
     Preferences::store().clear();
     ConfigStore s;
     s.load(cfg);
-    CHECK(s.confirmWiring(cfg) && s.load(cfg) && s.wiringKnownMask() == 1);
+    CHECK(s.save(cfg) && s.load(cfg));
     sketch({});
-    CHECK(s.load(cfg) && s.lastLoadOk() && s.wiringKnownMask() == 0);
+    CHECK(s.load(cfg) && s.lastLoadOk());
   }
   sketch({k1, k2});
 }
 
-static bool lightIs(const LightConfig& l, int8_t relay, bool activeHigh, int8_t button) {
-  return l.present && l.relayPin == relay && l.relayActiveHigh == activeHigh && l.buttonPin == button;
+static bool lightIs(const LightConfig& l, int8_t relay, int8_t button) {
+  return l.present && l.relayPin == relay && l.buttonPin == button;
 }
 
 static void testLights() {
@@ -583,28 +543,27 @@ static void testLights() {
     ConfigStore::toJson(cfg, d.to<JsonObject>(), false);
     return d;
   };
-  {  // A light is added to a board that works: only the light waits for its confirmation.
+  {  // A light is added to a board that works.
     sketch({k1, k2});
     Preferences::store().clear();
     ConfigStore s;
     s.load(cfg);
-    s.confirmWiring(cfg);
+    CHECK(s.save(cfg));
     CHECK(patch(s, cfg, R"({"shutters":[{"name":"A"},{"name":"B","travel_up_s":31}]})", e, w));
     sketch({k1, light(3, 6, 7), k2});
-    CHECK(s.load(cfg) && s.lastLoadOk() && s.wiringKnownMask() == 3);
-    CHECK(lightIs(cfg.lights[2], 6, true, 7) && !strcmp(cfg.lights[2].name, "Light 3"));
+    CHECK(s.load(cfg) && s.lastLoadOk());
+    CHECK(lightIs(cfg.lights[2], 6, 7) && !strcmp(cfg.lights[2].name, "Light 3"));
     CHECK(!cfg.shutters[2].present && !cfg.lights[0].present && !strcmp(cfg.shutters[1].name, "B"));
-    CHECK(patch(s, cfg, R"({"lights":[{},{},{"name":"Kitchen"}]})", e, w) && s.wiringKnownMask() == 3);
-    CHECK(s.load(cfg) && !strcmp(cfg.lights[2].name, "Kitchen") && s.wiringKnownMask() == 3);
+    CHECK(patch(s, cfg, R"({"lights":[{},{},{"name":"Kitchen"}]})", e, w));
+    CHECK(s.load(cfg) && !strcmp(cfg.lights[2].name, "Kitchen"));
     JsonDocument d = toJson();
     CHECK(d["shutters"].size() == 2 && d["lights"].size() == 3 && d["lights"][0].is<JsonObject>() && d["lights"][0].size() == 0);
     CHECK(d["lights"][2]["relay"]["pin"] == 6 && d["lights"][2]["button"] == 7);
 
-    // The polarity (with the pin) confirms it, and survives a factory reset like that of a shutter.
-    CHECK(patch(s, cfg, R"({"lights":[{},{},{"relay":{"pin":6,"active_high":false}}]})", e, w));
-    CHECK(s.wiringKnownMask() == 7);
+    // A pin from the settings survives a factory reset like that of a shutter.
+    CHECK(patch(s, cfg, R"({"lights":[{},{},{"relay":{"pin":15}}]})", e, w));
     s.erase();
-    CHECK(!s.load(cfg) && s.wiringKnownMask() == 7 && lightIs(cfg.lights[2], 6, false, 7));
+    CHECK(!s.load(cfg) && lightIs(cfg.lights[2], 15, 7));
     CHECK(!strcmp(cfg.lights[2].name, "Light 3"));
 
     // Wrong patches change nothing.
@@ -612,30 +571,30 @@ static void testLights() {
                             R"({"lights":[{},{},{"relay":{"pin":18}}]})", R"({"lights":[{},{},{"relay":{"pin":-1}}]})",
                             R"({"lights":[{},{},{"button":12}]})", R"({"shutters":[{},{},{"name":"x"}]})"})
       CHECK(!patch(s, cfg, bad, e, w) && e.length());
-    CHECK(lightIs(cfg.lights[2], 6, false, 7));
+    CHECK(lightIs(cfg.lights[2], 15, 7));
 
-    // Another relay pin in the sketch: confirmed again first. Another button: used at once.
+    // Another pin in the sketch is used at once.
     CHECK(s.save(cfg));
-    sketch({k1, light(3, 15, 7), k2});
-    CHECK(s.load(cfg) && s.wiringKnownMask() == 3 && lightIs(cfg.lights[2], 15, false, 7));
+    sketch({k1, light(3, 5, 7), k2});
+    CHECK(s.load(cfg) && lightIs(cfg.lights[2], 5, 7));
     sketch({k1, light(3, 6, 4), k2});
-    CHECK(s.load(cfg) && s.wiringKnownMask() == 7 && lightIs(cfg.lights[2], 6, false, 4));
+    CHECK(s.load(cfg) && lightIs(cfg.lights[2], 15, 4));  // the settings still have 15 for this line
 
-    // The number becomes a shutter, and a light again: never with the wiring of the other kind.
+    // The number becomes a shutter, and a light again: never with the pins of the other kind.
     sketch({k1, {3, {6, 7}, {3, 4, 5}}, k2});
-    CHECK(s.load(cfg) && s.lastLoadOk() && s.wiringKnownMask() == 3 && cfg.shutters[2].present && !cfg.lights[2].present);
-    CHECK(s.confirmWiring(cfg) && s.wiringKnownMask() == 7);
+    CHECK(s.load(cfg) && s.lastLoadOk() && cfg.shutters[2].present && !cfg.lights[2].present);
+    CHECK(s.save(cfg));
     sketch({k1, light(3, 6, 7), k2});
-    CHECK(s.load(cfg) && s.wiringKnownMask() == 3 && lightIs(cfg.lights[2], 6, true, 7));
+    CHECK(s.load(cfg) && lightIs(cfg.lights[2], 6, 7));
     s.erase();
-    CHECK(!s.load(cfg) && s.wiringKnownMask() == 3);
+    CHECK(!s.load(cfg));
   }
   {  // Only lights.
     sketch({light(2, 0, 18), light(1, 1)});
     Preferences::store().clear();
     ConfigStore s;
-    CHECK(!s.load(cfg) && s.wiringKnownMask() == 0 && s.confirmWiring(cfg) && s.wiringKnownMask() == 3);
-    CHECK(s.load(cfg) && s.lastLoadOk() && s.wiringKnownMask() == 3 && lightIs(cfg.lights[0], 1, true, kNoPin));
+    CHECK(!s.load(cfg) && s.save(cfg));
+    CHECK(s.load(cfg) && s.lastLoadOk() && lightIs(cfg.lights[0], 1, kNoPin));
     CHECK(toJson()["shutters"].size() == 0);
   }
   {  // A pin that is taken: only that device is left out.
@@ -651,9 +610,9 @@ static void testLights() {
     sketch({light(5, 6)});
     Preferences::store().clear();
     s.load(cfg);
-    s.confirmWiring(cfg);
+    CHECK(s.save(cfg));
     sketch({{1, {6, 7}, {3, 4, 5}}, light(5, 6)});
-    CHECK(s.load(cfg) && !cfg.shutters[0].present && lightIs(cfg.lights[4], 6, true, kNoPin));
+    CHECK(s.load(cfg) && !cfg.shutters[0].present && lightIs(cfg.lights[4], 6, kNoPin));
   }
   {  // As many as there are pins, up to the highest number.
     std::vector<Line> lines;
@@ -663,12 +622,12 @@ static void testLights() {
     Preferences::store().clear();
     ConfigStore s;
     s.load(cfg);
-    CHECK(s.confirmWiring(cfg) && s.load(cfg) && s.lastLoadOk());
+    CHECK(s.save(cfg) && s.load(cfg) && s.lastLoadOk());
     int n = 0;
     for (const LightConfig& l : cfg.lights) n += l.present;
-    CHECK(n == 19 && lightIs(cfg.lights[kMaxDevices - 1], 0, true, kNoPin) && s.wiringKnownMask() >> (kMaxDevices - 1) == 1);
+    CHECK(n == 19 && lightIs(cfg.lights[kMaxDevices - 1], 0, kNoPin));
     s.erase();
-    CHECK(!s.load(cfg) && s.wiringKnown(kMaxDevices - 1) && s.wiringKnown(kMaxDevices - 19) && !s.wiringKnown(0));
+    CHECK(!s.load(cfg) && lightIs(cfg.lights[kMaxDevices - 1], 0, kNoPin));
   }
   // A new name works at once, a new pin after a restart.
   sketch({k1, light(3, 6, 7)});
@@ -676,7 +635,7 @@ static void testLights() {
   AppConfig b = cfg;
   strcpy(b.lights[2].name, "Hall");
   CHECK(!ConfigStore::restartNeeded(cfg, b));
-  b.lights[2].relayActiveHigh = false;
+  b.lights[2].relayPin = 15;
   CHECK(ConfigStore::restartNeeded(cfg, b));
   sketch({k1, k2});
 }
@@ -699,15 +658,15 @@ static void testFirmware34() {
   sketch({k1, light(3, 6), {2, {10, 11}, {21, 23}}});
   AppConfig cfg;
   ConfigStore s;
-  CHECK(!s.load(cfg) && s.wiringKnownMask() == 3 && shutter1UpLow(cfg) && cfg.shutters[1].buttons.stop == kNoPin);
-  CHECK(lightIs(cfg.lights[2], 6, true, kNoPin));
-  CHECK(s.confirmWiring(cfg) && Preferences::store()["sc_hw"]["wiring"][0] == 3);
+  CHECK(!s.load(cfg) && cfg.shutters[1].buttons.stop == kNoPin);
+  CHECK(lightIs(cfg.lights[2], 6, kNoPin));
+  CHECK(s.save(cfg) && Preferences::store()["sc_hw"]["wiring"][0] == 3);
   s.erase();
-  CHECK(!s.load(cfg) && s.wiringKnownMask() == 7 && shutter1UpLow(cfg));
+  CHECK(!s.load(cfg));
   // The number of a known shutter is a light now: its record does not count.
   Preferences::store()["sc_hw"]["wiring"] = rec;
   sketch({light(1, 0)});
-  CHECK(!s.load(cfg) && s.wiringKnownMask() == 0);
+  CHECK(!s.load(cfg));
   sketch({k1, k2});
 }
 
@@ -734,22 +693,22 @@ static void testFirmware33() {
   AppConfig cfg;
   ConfigStore s;
   flash(text);
-  CHECK(s.load(cfg) && s.lastLoadOk() && known(s) && shutter1UpLow(cfg) && strcmp(cfg.shutters[1].name, "B") == 0);
+  CHECK(s.load(cfg) && s.lastLoadOk() && strcmp(cfg.shutters[1].name, "B") == 0);
   String e, w;  // the next change is stored in the new form
   CHECK(patch(s, cfg, R"({"shutters":[{},{"buttons":{"stop":-1}}]})", e, w));
   CHECK(Preferences::store()["sc_hw"]["wiring"][0] == 3);
   s.erase();
-  CHECK(!s.load(cfg) && known(s) && shutter1UpLow(cfg));
+  CHECK(!s.load(cfg));
   flash(nullptr);  // after a factory reset
-  CHECK(!s.load(cfg) && known(s) && shutter1UpLow(cfg));
-  // Updated together with other pins in the sketch: those are not confirmed.
+  CHECK(!s.load(cfg));
+  // Updated together with other pins in the sketch.
   flash(text);
   sketch({{1, {6, 7}, k1.buttons}, k2});
-  CHECK(s.load(cfg) && s.wiringKnownMask() == 2 && cfg.shutters[0].relay.upPin == 6 && shutter1UpLow(cfg));
+  CHECK(s.load(cfg) && cfg.shutters[0].relay.upPin == 6);
   // One of the two, and one that did not exist.
   flash(text);
   sketch({k1, k3});
-  CHECK(s.load(cfg) && s.wiringKnownMask() == 1);
+  CHECK(s.load(cfg));
   sketch({k1, k2});
 }
 
@@ -771,7 +730,7 @@ int main() {
   testLights();
   testFirmware33();
   testFirmware34();
-  testWiring();
+  testPins();
   testDefaults();
   testRoundTrip();
   testPatchSeconds();

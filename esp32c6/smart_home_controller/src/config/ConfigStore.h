@@ -20,14 +20,8 @@ class ConfigStore {
   // Loads the stored configuration on top of the factory defaults. Returns false
   // when nothing usable was stored (defaults or a partial fallback are used then).
   bool load(AppConfig& cfg);
-  // Whether the pins and the relay polarity of the device at `index` are known (stored,
-  // or confirmed). When they are not, its relays must not be driven (see WiringStore.h).
-  bool wiringKnown(uint8_t index) const { return wiringKnown_ >> index & 1; }
-  DeviceMask wiringKnownMask() const { return wiringKnown_; }
-  // The user says the wiring in cfg is right, for every device.
-  bool confirmWiring(const AppConfig& cfg);
   bool save(const AppConfig& cfg);
-  void erase();  // keeps the pins and the relay polarity (WiringStore)
+  void erase();  // keeps the pins (WiringStore)
 
   // Merges `patch` into cfg, validates and stores the result. cfg is unchanged
   // when the patch is rejected. `errors` / `warnings` are human readable, one per line.
@@ -55,11 +49,10 @@ class ConfigStore {
   const String& loadMessages() const { return loadMessages_; }
 
  private:
-  bool loadStored(AppConfig& cfg);
+  // stored: the devices whose relay pins were found in flash.
+  bool loadStored(AppConfig& cfg, DeviceMask& stored);
   bool saveJson(const AppConfig& cfg);
-  bool saveConfirmed(const AppConfig& cfg, DeviceMask known);
 
-  DeviceMask wiringKnown_ = 0;
   bool lastLoadOk_ = false;
   String loadMessages_;
   uint32_t revision_ = 0;

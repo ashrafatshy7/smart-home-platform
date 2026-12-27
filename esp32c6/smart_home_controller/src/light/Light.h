@@ -9,7 +9,6 @@
 //
 //  * The button toggles the light when it is pressed, also without Wi-Fi.
 //  * The light is off after every start: after a power cut nothing goes on by itself.
-//  * With unknown wiring the relay pin is not touched at all (as for a shutter).
 
 #include <Arduino.h>
 
@@ -48,11 +47,10 @@ class Light : public Device {
   const Relay codeRelay_;
   const Button codeButton_;
   const AppConfig* cfg_ = nullptr;
-  // The pins and the polarity it was started with. New ones in the settings count from the
+  // The pins it was started with. New ones in the settings count from the
   // restart on: until then, a new relay pin can still be the relay of a motor.
   LightConfig hw_{};
   Debouncer button_;
-  bool relayOk_ = false;
   bool halted_ = false;
   bool on_ = false;
   uint32_t revision_ = 0;

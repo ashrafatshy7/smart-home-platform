@@ -19,6 +19,9 @@ const schema = z.object({
   // Only when needed:
   PORT: z.coerce.number().int().min(1).max(65535).default(3000), // most hosting services set it
   TRUST_PROXY: z.coerce.number().int().min(1).default(1), // reverse proxies in front of this server (they end https)
+  // Connections to the database. Supabase's session pooler refuses more than the
+  // project's "Pool Size" (Database Settings), so stay below that.
+  DATABASE_POOL: z.coerce.number().int().min(2).max(100).default(10),
   DATABASE_CA_FILE: optional, // tests only: Supabase's certificate authority is built in
   MQTT_CA_FILE: optional, // tests only: the controllers trust the public authorities
 });

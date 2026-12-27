@@ -21,3 +21,46 @@ export async function useToken(q: Queryable, hash: Buffer, deviceId: string) {
 export async function deleteExpired(q: Queryable) {
   await q.query('DELETE FROM bind_tokens WHERE expires_at < now()');
 }
+
+// Serialize the final assignment of an owner with deletion of that account.
+export async function lockOwner(q: Queryable, userId: string) {
+  const { rowCount } = await q.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+  return rowCount === 1;
+}
+
+export async function queueCleanup(q: Queryable, ids: string[], operation: string) {
+  const { rowCount } = await q.query(
+    'UPDATE devices SET mqtt_pending = $2 WHERE id = ANY($1) AND mqtt_pending IS NULL',
+    [ids, operation],
+  );
+  return rowCount === ids.length;
+}
+
+export async function finishCleanup(q: Queryable, id: string, operation: string) {
+  const { rowCount } = await q.query(
+    'UPDATE devices SET mqtt_pending = NULL WHERE id = $1 AND mqtt_pending = $2',
+    [id, operation],
+  );
+  return rowCount === 1;
+}
+
+export async function pendingCleanups(q: Queryable) {
+  const { rows } = await q.query<{ id: string; operation: string }>(
+    'SELECT id, mqtt_pending AS operation FROM devices WHERE mqtt_pending IS NOT NULL',
+  );
+  return rows;
+}
+
+export async function stillPending(q: Queryable, id: string, operation: string) {
+  const { rowCount } = await q.query('SELECT 1 FROM devices WHERE id = $1 AND mqtt_pending = $2', [id, operation]);
+  return rowCount === 1;
+}
+
+export async function legacyRoles(q: Queryable) {
+  const { rows } = await q.query<{ id: string }>('SELECT id FROM devices WHERE mqtt_acl_version = 0');
+  return rows.map((r) => r.id);
+}
+
+export async function markRestricted(q: Queryable, ids: string[]) {
+  await q.query('UPDATE devices SET mqtt_acl_version = 1 WHERE id = ANY($1)', [ids]);
+}

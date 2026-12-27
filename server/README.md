@@ -9,7 +9,7 @@ app ──HTTPS / WSS──► this server (Express) ◄──MQTT over TLS─�
                           └──TLS──► Supabase (PostgreSQL)
 ```
 
-The app never talks to the broker. Every request is checked here against the owner of the device; somebody else's device answers `404`, like one that does not exist. At the broker every controller has an account of its own that can only use the topics below `devices/<its ID>/`.
+The app never talks to the broker. The server checks device ownership on every request. Somebody else's device answers `404`, like one that does not exist. Each controller has its own MQTT account and fixed client ID. Under `devices/<its ID>/` it can publish `state`, `status` and `ack` and receive `+/set` commands.
 
 There is no Home Assistant in this server, in either environment.
 
@@ -41,9 +41,15 @@ For development, `home-assistant/smarthome_mqtt` is such a broker as a local Hom
 
 To try a real controller without the app: `npm run try -- C6-XXXXXXXX https://<address of the server>`. This puts it in a trial account; `npm run try -- C6-XXXXXXXX remove` takes it out again, so that the app can add it.
 
-`npm test` needs a separate PostgreSQL and Mosquitto, named in `.env.test`. Never your real servers.
+`npm test` needs a dedicated PostgreSQL and Mosquitto named in `.env.test` or a file selected by `SERVER_TEST_ENV_FILE`. Set `APP_ENV=development`, use local PostgreSQL with permission to create databases and roles, and configure an isolated TLS Mosquitto 2 broker with Dynamic Security. For a private test CA set `MQTT_CA_FILE`. The test harness reads only that file. Tests create and delete databases, reset the API broker account and alter broker permissions. Never point tests at real services. Email delivery is mocked.
 
-Run one instance of the server per environment (rate limits and live connections are kept in memory).
+Run one active server per environment. Stop the previous process before starting a replacement. Rate limits, live sockets, connection readiness, active provisioning operations and recent command results are local to the process. Two active instances can interfere with each other's provisioning.
+
+### Upgrading
+
+The first startup applies migrations 005 and 006. Use a database backup and allow time for the first pass over existing controllers. The server tightens existing MQTT roles without changing their credentials. Controllers may reconnect once. The broker must allow the server to manage these roles. Check that deployed controllers subscribe to `devices/<id>/+/set` or individual command topics.
+
+When adding or removing a controller, PostgreSQL records a pending operation before the server changes MQTT credentials. Pending devices are hidden and cannot receive commands. A competing pairing may return `409 device_busy`. Failed pairing needs a new bind token after cleanup. Removal takes effect for the owner at database commit, even if the broker is unavailable. The server retries unfinished credential revocation and retained message cleanup on startup and every 15 seconds. An interrupted pairing is canceled. Re-pair a previously owned controller with its original owner if needed.
 
 ## How the code is organised
 
@@ -89,22 +95,44 @@ To add something: a new folder in `modules/`, a `routes/x.routes.ts`, one line i
 
 ## Interface
 
-JSON over HTTPS. Errors are `{"error":"<code>"}`. Everything except `auth/*` and `bind` needs `Authorization: Bearer <accessToken>`.
+JSON over HTTPS. Errors are `{"error":"<code>"}`. Send `Authorization: Bearer <accessToken>` except when registering, logging in, refreshing, requesting or completing password recovery, or calling `/v1/bind`. WebSocket authentication uses the first message.
 
 | Request | |
 |---|---|
 | `POST /v1/auth/register`, `/login` | `{email, password, clientName?}` → `{accessToken, expiresInS, refreshToken}` |
-| `POST /v1/auth/refresh` | `{refreshToken}` → new tokens; the old refresh token is used up |
+| `POST /v1/auth/refresh` | `{refreshToken}` → new tokens. A retry within 30 seconds can retrieve the same current successor. Later reuse of a used, unexpired token revokes that session and closes its live connections. |
 | `POST /v1/auth/logout` | this phone only |
-| `GET /v1/me`, `DELETE /v1/me` | deleting needs `{password}` |
+| `GET /v1/me`, `DELETE /v1/me` | The account includes `emailVerified`. Deleting needs `{password}`. |
+| `POST /v1/auth/request-verification`, `POST /v1/auth/verify-email` | Signed in. Request an email, then submit `{token}` from that email. |
+| `POST /v1/auth/forgot-password`, `POST /v1/auth/reset-password` | Request with `{email}`, then submit `{token,newPassword}`. A successful reset signs out every session. |
 | `POST /v1/me/password` | `{password, newPassword}`; signs out the other phones |
 | `GET /v1/devices`, `GET /v1/devices/:id` | with `online` and the last `state` |
+| `GET /v1/home` | `{devices,rooms}` in one request and one SQL statement, including the active session and ownership checks |
 | `PATCH /v1/devices/:id` | any of `{name, icon, favorite, roomId}` |
 | `DELETE /v1/devices/:id` | removes it from the account and ends its access to the broker |
 | `POST /v1/devices/:id/commands` | for a shutter `{channel: 1…32 or "all", action: "open"\|"close"\|"stop"}` or `{channel, action: "position", position: 0…100}`, for a light `{channel, action: "on"\|"off"}` → `202`, `400 bad_channel` or `409 device_offline`. `"all"` is every shutter and never a light |
 | `POST /v1/devices/bind-token` | `{deviceId}` → permission to add this one device, valid for 10 minutes |
+| `GET /v1/devices/:id/commands/:commandId` | Recent result for the owner, including individual channel results. Unknown or expired IDs return `404`. |
 | `GET/POST /v1/rooms`, `PATCH/DELETE /v1/rooms/:id` | `{name, icon, position}` |
-| `GET /v1/live` (WebSocket) | first message `{"type":"auth","token":"<accessToken>"}`, then `{"type":"state", deviceId, online, state}` on every change of a shutter or a light, and `{"type":"changed"}` when devices or rooms were added, changed or removed (read the lists again). `{"type":"ping"}` comes every 30 s. Closes with code 4401 when the token ends |
+| `GET /v1/live` (WebSocket) | first message `{"type":"auth","token":"<accessToken>"}`, then `{"type":"state", deviceId, online, state}` and `changed` events. `{"type":"ping"}` comes every 30 s. Closes with code 4401 when the token ends |
+
+### Commands and live updates
+
+Command submission retains its empty `202` body. `X-Command-Id` identifies the submission and `Location` provides the result path. MQTT publishes use QoS 0, with no retain, offline queue or automatic replay. `sent` means the server submitted the command. Only a matching device report on `devices/<id>/ack` can confirm it. Send a non-retained JSON message such as `{"id":"<id from the set payload>","status":"completed"}`. Supported controller statuses are `acknowledged`, `completed` and `failed`. A multi-channel request has one group ID and one ID per channel. All channels must complete for the group to complete.
+
+Without an ACK the result becomes `timeout` after 10 seconds. An acknowledged command has 120 seconds from submission to finish. A timeout leaves physical execution unknown, including on firmware without ACK support. Recent results are retained in memory for up to five minutes and 8,192 channels, and cleared on handover or restart.
+
+The server allows `COMMAND_TIMEOUT_MS` (default 2000) from receipt to publishing. An expired lookup returns `504 command_expired`. A publication timeout returns `504 command_timeout` and may have reached the controller. Do not retry motion automatically. STOP has its own per-user budget of 120 requests per minute and cancels older pending movements for overlapping channels (`409 command_superseded`). Controller-side checks are needed for an end-to-end deadline after a message leaves the server.
+
+Devices need a valid reported channel map and an online signal on the current connection. Stale or malformed reconnect data blocks commands. A missing map returns `409 device_not_ready` or `409 device_offline`. The server never infers channels from a count. Only identified firmware before 3.4 can use reported channels without a capability.
+
+Compatible `type: "changed"` messages now include an `event` field. `room.added` and `room.updated` include `room`, and `room.removed` includes `roomId` (clear matching device room IDs). `device.added` and `device.removed` include `deviceId`. Fetch an added device by ID. `device.updated` includes `deviceId` and `changes`. `broker.offline` marks every device offline until fresh reports arrive. Clients can refresh `/v1/home` on reconnect or when an event is unknown.
+
+### Optional email and monitoring
+
+Set `MAIL_WEBHOOK_URL` and `MAIL_WEBHOOK_TOKEN` together to enable email delivery. The server sends an authenticated HTTPS POST with a bearer token and JSON `{to,purpose,token,expiresInS}`. The mail handler must deliver the one-time token for `verify-email` or `reset-password` privately, without logging it. Tokens expire after 900 seconds. Delivery requests return `503 mail_unavailable` when unconfigured. Registration and login still work. Recovery sends only to verified addresses and returns a generic `202` regardless of account existence.
+
+Set an independent `METRICS_TOKEN` to enable `GET /metrics` with that bearer credential. It exposes database pool usage, broker availability, report queue depth and failures, recent command results, socket counts, HTTP errors, throttling and the 95th percentile of the last 512 command HTTP response times in milliseconds. `/health` remains a minimal database and MQTT readiness probe. Restrict the HTTP listener to a trusted proxy that overwrites forwarded headers.
 
 ### Channels
 
@@ -120,5 +148,4 @@ A controller that has an owner cannot be added to another account (`409 already_
 
 ## Not there yet
 
-- E-mail confirmation and "forgot my password" (need an e-mail service).
 - A tool for the factory list of devices (`devices.id`, `devices.key_hash`), which production requires. The controller's serial command `cloud` shows both values.

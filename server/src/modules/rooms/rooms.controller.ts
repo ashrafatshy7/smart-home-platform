@@ -13,7 +13,7 @@ function idOf(req: Request) {
 
 export const roomsController = (rooms: RoomsService) => ({
   list: async (_req: Request, res: Response) => {
-    res.json({ rooms: await rooms.list(identity(res).userId) });
+    res.json({ rooms: await rooms.list(identity(res)) });
   },
   create: async (req: Request, res: Response) => {
     res.status(201).json(await rooms.create(identity(res).userId, createRoomBody.parse(req.body)));

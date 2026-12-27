@@ -1,9 +1,10 @@
 // Every address of the server, below /v1.
 import { Router } from 'express';
 
-import { authenticate } from '../middleware/authenticate.js';
+import { authenticate, signedClaims } from '../middleware/authenticate.js';
 import type { AuthService } from '../modules/auth/auth.service.js';
 import type { BindingService } from '../modules/binding/binding.service.js';
+import { devicesController } from '../modules/devices/devices.controller.js';
 import type { DevicesService } from '../modules/devices/devices.service.js';
 import type { RoomsService } from '../modules/rooms/rooms.service.js';
 import type { UsersService } from '../modules/users/users.service.js';
@@ -25,10 +26,12 @@ export function routes(s: Services): Router {
   const r = Router();
   r.use('/auth', authRoutes(s));
   r.use('/bind', bindingRoutes(s)); // called by controllers
+  // These routers combine session checks with their read and command queries.
+  r.get('/home', signedClaims(s.auth), devicesController(s.devices).home);
+  r.use('/devices', devicesRoutes(s));
+  r.use('/rooms', roomsRoutes(s));
 
   r.use(authenticate(s.auth)); // everything below needs a signed-in user
   r.use('/me', usersRoutes(s));
-  r.use('/devices', devicesRoutes(s));
-  r.use('/rooms', roomsRoutes(s));
   return r;
 }

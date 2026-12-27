@@ -1,17 +1,20 @@
 // Every query names the owner.
 import type { Queryable } from '../../database/database.js';
+import { ACTIVE_SESSION } from '../auth/auth.repository.js';
+import type { Identity } from '../auth/auth.service.js';
 import type { NewRoom, RoomChanges } from './rooms.schema.js';
 
 export type Room = { id: string; name: string; icon: string; position: number };
 
-export async function list(q: Queryable, userId: string) {
-  const { rows } = await q.query<Room>('SELECT id, name, icon, position FROM rooms WHERE user_id = $1 ORDER BY position, name', [userId]);
-  return rows;
-}
-
-export async function exists(q: Queryable, userId: string, id: string) {
-  const { rowCount } = await q.query('SELECT 1 FROM rooms WHERE id = $1 AND user_id = $2', [id, userId]);
-  return rowCount === 1;
+export async function list(q: Queryable, who: Identity) {
+  const { rows } = await q.query<Room>(
+    `SELECT r.id, r.name, r.icon, r.position FROM (${ACTIVE_SESSION}) a
+       LEFT JOIN rooms r ON r.user_id = a.user_id ORDER BY r.position, r.name`,
+    [who.sessionId, who.userId],
+  );
+  // No session produces no rows. A valid session without rooms produces a NULL room.
+  if (!rows.length) return undefined;
+  return rows[0]!.id === null ? [] : rows;
 }
 
 // undefined: the user already has `limit` rooms.

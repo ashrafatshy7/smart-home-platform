@@ -3,6 +3,8 @@
 // tests create and delete databases and broker accounts.
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import mqtt, { type IClientOptions, type MqttClient } from 'mqtt';
 import pg from 'pg';
 import { WebSocket } from 'ws';
@@ -13,8 +15,9 @@ import { Bus } from '../../src/mqtt/bus.js';
 import { startServer } from '../../src/server.js';
 import { sha256 } from '../../src/shared/crypto.js';
 
-process.loadEnvFile('.env.test');
-export const baseConfig = () => loadConfig(process.env);
+// Never inherit a production database URL, broker or mail webhook from the shell.
+const testEnv = parseEnv(readFileSync(process.env.SERVER_TEST_ENV_FILE ?? '.env.test', 'utf8'));
+export const baseConfig = () => loadConfig(testEnv);
 export const password = 'correct horse battery';
 let addresses = 0;
 
@@ -49,7 +52,7 @@ export async function startTest(overrides: Partial<Config> = {}) {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await r.text();
-    return { status: r.status, body: text ? JSON.parse(text) : null };
+    return { status: r.status, body: text && r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text || null };
   };
 
   const t = {
@@ -77,7 +80,7 @@ export async function startTest(overrides: Partial<Config> = {}) {
     },
     async stop() {
       for (const d of devices) await d.client?.endAsync(true);
-      // Leave nothing of the test on the development broker.
+      // Leave nothing of the test on the isolated test broker.
       const { rows } = await db.query('SELECT id FROM devices');
       const broker = new BrokerAdmin(c);
       const bus = new Bus(c);

@@ -294,14 +294,18 @@ describe('a controller with lights', () => {
     expect((await p.call('GET', `/v1/devices/${d.id}`)).body.channels).toBe(2);
   });
 
-  it('takes the channels for shutters while nothing was reported, and without "cap"', async () => {
+  it('blocks missing state and recognizes older reported channels without "cap"', async () => {
     const p = await t.phone('no-cap@example.org');
     const d = await t.device().join(p);
     await online(p, d);
     const shutters = [1, 2].map((n) => [`shutter${n}/set`, { action: 'open' }]);
     await t.db.query('UPDATE device_state SET state = NULL WHERE device_id = $1', [d.id]);
-    expect(await sent(p, d, { channel: 'all', action: 'open' })).toEqual(shutters);
-    await refused(p, d, 'bad_channel', { channel: 3, action: 'open' }, { channel: 1, action: 'on' });
+    for (const action of ['open', 'on']) {
+      expect(await p.call('POST', `/v1/devices/${d.id}/commands`, { channel: 1, action })).toEqual({
+        status: 409, body: { error: 'device_not_ready' },
+      });
+    }
+    expect(d.commands).toEqual([]);
 
     // Firmware before 3.4 does not say what a channel is. A later one may have kinds unknown today.
     const channels = [{ ch: 1, position: 5 }, { ch: 3, cap: 'fan' }, { ch: 2, position: 5 }];

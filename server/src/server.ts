@@ -7,6 +7,7 @@ import { openDatabase } from './database/database.js';
 import { migrate } from './database/migrate.js';
 import { cameEncrypted } from './middleware/requireHttps.js';
 import { AuthService } from './modules/auth/auth.service.js';
+import { Provisioning } from './modules/binding/binding.provisioning.js';
 import { BindingService } from './modules/binding/binding.service.js';
 import { DevicesService } from './modules/devices/devices.service.js';
 import { LiveGateway } from './modules/live/live.gateway.js';
@@ -26,17 +27,24 @@ export async function startServer(c: Config) {
   const live = new LiveGateway();
 
   const auth = new AuthService(db, c, live);
-  const devices = new DevicesService(db, broker, bus, live);
+  const provisioning = new Provisioning(db, broker, bus);
+  const devices = new DevicesService(db, provisioning, bus, live, c.COMMAND_TIMEOUT_MS);
   const users = new UsersService(db, auth, devices, live);
   const rooms = new RoomsService(db, live);
-  const binding = new BindingService(db, broker, live, c);
-  await bus.start((report) => devices.report(report));
+  const binding = new BindingService(db, provisioning, live, c);
+  await bus.start((report, isCurrent) => devices.report(report, isCurrent), () => live.brokerOffline());
+  await provisioning.start();
 
   const isHealthy = async () => {
     await db.query('SELECT 1');
     return bus.connected;
   };
-  const http = createServer(createApp(c, { auth, users, devices, rooms, binding }, isHealthy));
+  const metrics = () => ({
+    database: { connections: db.totalCount, idle: db.idleCount, waiting: db.waitingCount },
+    mqtt: { connected: bus.connected, ...bus.metrics() },
+    live: live.metrics(),
+  });
+  const http = createServer(createApp(c, { auth, users, devices, rooms, binding }, isHealthy, metrics));
   live.attach(http, (token) => auth.verify(token), (req) => cameEncrypted(c.APP_ENV, req.headers));
 
   const cleanUp = () => Promise.all([auth.cleanUp(), binding.cleanUp()]).catch((e: Error) => console.error('clean-up:', e.message));
@@ -50,6 +58,7 @@ export async function startServer(c: Config) {
       live.stop();
       http.closeAllConnections();
       await new Promise((r) => http.close(r));
+      await provisioning.stop();
       await bus.stop();
       await broker.stop();
       await db.end();

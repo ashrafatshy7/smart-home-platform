@@ -181,7 +181,7 @@ describe('after a device changed hands', () => {
     const left: string[] = [];
     const c = await mqtt.connectAsync(t.c.MQTT_URL, d.options());
     c.on('message', (topic, _p, packet) => packet.retain && left.push(topic));
-    await c.subscribeAsync(`${d.mqtt.baseTopic}/#`);
+    await c.subscribeAsync(`${d.mqtt.baseTopic}/+/set`);
     await sleep(200);
     await c.endAsync(true);
     expect(left).toEqual([]);

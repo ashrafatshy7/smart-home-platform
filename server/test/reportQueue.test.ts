@@ -40,7 +40,29 @@ describe('reports of the controllers', () => {
     t.q.add(status('a', true));
     t.q.add(status('a', false));
     await t.q.drained();
-    expect(t.done).toEqual([state('a', 1), status('a', false), state('a', 50)]);
+    expect(t.done).toEqual([state('a', 1), { ...state('a', 50), online: false }]);
+  });
+
+  it('saves an online signal with its state in one write when both waited', async () => {
+    const t = setup(1);
+    t.q.add(state('busy', 1));
+    t.q.add(state('a', 10));
+    t.q.add(status('a', true));
+    t.q.add(state('a', 3));
+    expect(t.q.metrics()).toMatchObject({ reportsWaiting: 1, reportsBusy: 1 });
+    await t.q.drained();
+    expect(t.done).toEqual([state('busy', 1), { ...state('a', 10), online: true }]);
+  });
+
+  it('discards queued writes on handover, and waits for any previous write', async () => {
+    const t = setup(1);
+    t.q.add(state('a', 1));
+    t.q.add(state('a', 2));
+    t.q.add(status('b', true));
+    await t.q.forget('a');
+    expect(t.done).toEqual([state('a', 1)]);
+    await t.q.drained();
+    expect(t.done).toEqual([state('a', 1), status('b', true)]);
   });
 
   it('go on after one that failed', async () => {
@@ -50,6 +72,7 @@ describe('reports of the controllers', () => {
     t.q.add(state('good', 1));
     await t.q.drained();
     expect(t.done).toEqual([state('good', 1)]);
+    expect(t.q.metrics()).toMatchObject({ reportsWaiting: 0, reportsBusy: 0, reportFailures: 1 });
     expect(log).toHaveBeenCalledOnce();
     log.mockRestore();
     await t.q.drained(); // nothing to wait for

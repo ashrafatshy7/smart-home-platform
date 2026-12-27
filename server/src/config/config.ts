@@ -16,6 +16,10 @@ const schema = z.object({
   MQTT_USER: z.string().min(1, 'is missing'),
   MQTT_PASSWORD: z.string().min(8, 'is missing or too short'),
   JWT_SECRET: z.string().min(32, 'must have at least 32 characters'),
+  MAIL_WEBHOOK_URL: z.url({ protocol: /^https$/ }).optional(),
+  MAIL_WEBHOOK_TOKEN: z.string().min(32).optional(),
+  COMMAND_TIMEOUT_MS: z.coerce.number().int().min(100).max(10000).default(2000),
+  METRICS_TOKEN: z.string().min(32).optional(),
   // Only when needed:
   PORT: z.coerce.number().int().min(1).max(65535).default(3000), // most hosting services set it
   TRUST_PROXY: z.coerce.number().int().min(1).default(1), // reverse proxies in front of this server (they end https)
@@ -24,6 +28,8 @@ const schema = z.object({
   DATABASE_POOL: z.coerce.number().int().min(2).max(100).default(10),
   DATABASE_CA_FILE: optional, // tests only: Supabase's certificate authority is built in
   MQTT_CA_FILE: optional, // tests only: the controllers trust the public authorities
+}).refine((v) => !!v.MAIL_WEBHOOK_URL === !!v.MAIL_WEBHOOK_TOKEN, {
+  path: ['MAIL_WEBHOOK_URL'], message: 'set MAIL_WEBHOOK_URL and MAIL_WEBHOOK_TOKEN together',
 });
 
 type Values = z.infer<typeof schema>;

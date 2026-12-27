@@ -1,17 +1,15 @@
-// Handles what the controllers report. One controller's reports are never handled at
-// the same time, so an old "online" cannot end up over a newer "offline". Different
-// controllers do not wait for each other, up to `limit` of them at once: the rest of
-// the database connections stay free for the phones.
+// One writer per device. Reserve connections for phones by limiting how many
+// different devices may write concurrently.
 import type { Report } from './bus.js';
 
-type Waiting = { status?: Report; state?: Report };
+type State = Extract<Report, { rev: number }>;
+type Waiting = { online?: boolean; state?: State };
 
 export class ReportQueue {
-  // By device. Every report is complete, so only the newest of each kind has to wait:
-  // the queue cannot grow beyond the number of devices.
   private readonly waiting = new Map<string, Waiting>();
-  private readonly busy = new Set<string>();
+  private readonly busy = new Map<string, Promise<void>>();
   private idle: (() => void)[] = [];
+  private failures = 0;
 
   constructor(
     private readonly limit: number,
@@ -21,37 +19,51 @@ export class ReportQueue {
   add(r: Report) {
     const w = this.waiting.get(r.deviceId) ?? {};
     this.waiting.set(r.deviceId, w);
-    if (!('rev' in r)) w.status = r;
-    else if (!w.state || !('rev' in w.state) || r.rev >= w.state.rev) w.state = r;
+    if (r.online !== undefined) w.online = r.online;
+    if ('rev' in r && (!w.state || r.rev >= w.state.rev)) w.state = r;
     this.next();
   }
 
-  // Resolves when everything was handled.
+  metrics() {
+    return { reportsWaiting: this.waiting.size, reportsBusy: this.busy.size, reportFailures: this.failures };
+  }
+
+  // Discard queued reports and let a running write finish before a handover.
+  async forget(id: string) {
+    this.waiting.delete(id);
+    await this.busy.get(id);
+  }
+
+  clear() {
+    this.waiting.clear();
+  }
+
   async drained() {
     if (this.busy.size || this.waiting.size) await new Promise<void>((r) => this.idle.push(r));
   }
 
   private next() {
-    for (const [id, w] of this.waiting) {
+    for (const [deviceId, w] of this.waiting) {
       if (this.busy.size >= this.limit) return;
-      if (this.busy.has(id)) continue;
-      this.waiting.delete(id);
-      this.busy.add(id);
-      void this.run(id, w);
+      if (this.busy.has(deviceId)) continue;
+      this.waiting.delete(deviceId);
+      // The last connectivity change is independent of the highest revision.
+      const report: Report = w.state ? { ...w.state, online: w.online } : { deviceId, online: w.online! };
+      const work = this.run(report).then(() => {
+        this.busy.delete(deviceId);
+        this.next();
+      });
+      this.busy.set(deviceId, work);
     }
     if (!this.busy.size) for (const done of this.idle.splice(0)) done();
   }
 
-  private async run(id: string, w: Waiting) {
-    for (const r of [w.status, w.state]) {
-      if (!r) continue;
-      try {
-        await this.handle(r);
-      } catch (e) {
-        console.error('mqtt message:', (e as Error).message);
-      }
+  private async run(report: Report) {
+    try {
+      await this.handle(report);
+    } catch (e) {
+      this.failures++;
+      console.error('mqtt message:', (e as Error).message);
     }
-    this.busy.delete(id);
-    this.next();
   }
 }

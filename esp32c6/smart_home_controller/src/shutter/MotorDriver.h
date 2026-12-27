@@ -1,9 +1,10 @@
 #pragma once
 // How a shutter's motor is actually moved (the relays; a fake in the host tests).
 
-#include <stdint.h>
-
 #include "../core/Types.h"
+#if SC_SHUTTERS
+
+#include <stdint.h>
 
 namespace sc {
 
@@ -26,3 +27,5 @@ class MotorDriver {
 };
 
 }  // namespace sc
+
+#endif  // SC_SHUTTERS

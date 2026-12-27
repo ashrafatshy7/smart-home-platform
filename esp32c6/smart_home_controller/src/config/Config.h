@@ -1,6 +1,6 @@
 #pragma once
-// The complete runtime configuration. Which shutters and lights there are and their pins
-// come from the constructors in smart_home_controller.ino, the other factory values from
+// The complete runtime configuration, of the parts that are compiled (Features.h). Which
+// shutters and lights there are and their pins come from the constructors in smart_home_controller.ino, the other factory values from
 // Defaults.cpp; everything except the devices themselves can be changed at runtime.
 // The Wi-Fi network is set by the mobile
 // app (EZ mode / AP mode provisioning) or on the setup page of AP mode
@@ -15,6 +15,8 @@
 #include "../rf/AokProtocol.h"
 
 namespace sc {
+
+constexpr size_t kDeviceNameSize = 32;  // the name of a shutter or a light
 
 struct DeviceConfig {
   char name[32];           // Home Assistant device name
@@ -50,9 +52,12 @@ struct MqttConfig {
   char baseTopic[64];
   char discoveryPrefix[32];    // Home Assistant MQTT discovery
   uint16_t keepaliveS;
+#if SC_SHUTTERS
   uint16_t positionReportMs;   // position updates while a shutter moves
+#endif
 };
 
+#if SC_REMOTES
 // The 433 MHz receiver that hears the original remotes.
 struct RfConfig {
   int8_t rxPin;          // receiver DATA; -1 = no receiver
@@ -61,10 +66,14 @@ struct RfConfig {
   aok::Timing timing;
 };
 
+#endif
+
 struct ButtonsConfig {
   uint16_t debounceMs;
+#if SC_SHUTTERS
   uint16_t longPressMs;  // hold time for the "all shutters" action
   bool longPressAll;     // holding a button applies its action to every shutter
+#endif
 };
 
 struct LedConfig {
@@ -72,6 +81,7 @@ struct LedConfig {
   uint8_t brightness;
 };
 
+#if SC_REMOTES
 // The remote that belongs to a shutter. Command bytes are kNoCode when unknown.
 struct RemoteCodes {
   uint32_t remoteId;  // 24 bits (frame bytes 1-3)
@@ -80,6 +90,7 @@ struct RemoteCodes {
   bool listen;  // the remote's buttons drive this shutter's relays
 };
 
+#endif
 // The pins of a shutter, as written in its constructor.
 struct Relays {
   int8_t up, down;
@@ -94,6 +105,7 @@ struct Buttons {
 inline bool operator==(const Relays& a, const Relays& b) { return a.up == b.up && a.down == b.down; }
 inline bool operator==(const Buttons& a, const Buttons& b) { return a.up == b.up && a.stop == b.stop && a.down == b.down; }
 
+#if SC_SHUTTERS
 // HIGH switches a relay on, LOW off: every relay module must be high-level triggered.
 struct RelayConfig {
   int8_t upPin;
@@ -105,15 +117,18 @@ struct ShutterConfig {
   bool present;           // the sketch has a shutter with this number; false: nothing below is used
   Relays codeRelays;      // the pins of its constructor. The pins in use (relay, buttons) are the
   Buttons codeButtons;    // same, unless they were changed in the settings afterwards.
-  char name[32];
+  char name[kDeviceNameSize];
   uint32_t travelUpMs;    // full travel closed -> open   (set in seconds)
   uint32_t travelDownMs;  // full travel open -> closed   (set in seconds)
   uint32_t endOverrunMs;  // relays stay on this long past a computed end position (set in seconds)
+#if SC_REMOTES
   RemoteCodes rf;
+#endif
   RelayConfig relay;
   Buttons buttons;
 };
 
+#endif
 // The pins of a light, as written in its constructor.
 struct Relay {
   int8_t pin;
@@ -122,30 +137,40 @@ struct Button {
   int8_t pin;  // push button to GND; -1 (kNoPin) = none
 };
 
+#if SC_LIGHTS
 struct LightConfig {
   bool present;       // as in ShutterConfig
   Relay codeRelay;    // the pins of its constructor. The pins in use (relayPin, buttonPin) are
   Button codeButton;  // the same, unless they were changed in the settings afterwards.
-  char name[32];
+  char name[kDeviceNameSize];
   int8_t relayPin;
   int8_t buttonPin;
 };
 
+#endif
 struct AppConfig {
   DeviceConfig device;
   WifiConfig wifi;
   ProvisioningConfig prov;
   MqttConfig mqtt;
+#if SC_REMOTES
   RfConfig rf;
+#endif
   ButtonsConfig buttons;
   LedConfig led;
   // By number: device 1 is shutters[0] or lights[0], never both.
+#if SC_SHUTTERS
   ShutterConfig shutters[kMaxDevices];
+#endif
+#if SC_LIGHTS
   LightConfig lights[kMaxDevices];
+#endif
 };
 
+#if SC_REMOTES
 inline bool remoteConfigured(const RemoteCodes& r) {
   return r.up != kNoCode || r.stop != kNoCode || r.down != kNoCode;
 }
 
+#endif
 }  // namespace sc

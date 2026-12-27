@@ -1,4 +1,5 @@
 #include "ShutterModel.h"
+#if SC_SHUTTERS
 
 #include <math.h>
 
@@ -213,3 +214,5 @@ void ShutterModel::updateRevision() {
 }
 
 }  // namespace sc
+
+#endif  // SC_SHUTTERS

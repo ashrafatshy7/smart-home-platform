@@ -9,6 +9,9 @@
 // comes down to its target. Nothing ever moves without a command.
 // Pure C++ (no Arduino dependency) so it is covered by the host tests.
 
+#include "../core/Types.h"
+#if SC_SHUTTERS
+
 #include <stdint.h>
 
 #include "../config/Config.h"
@@ -83,3 +86,5 @@ class ShutterModel {
 };
 
 }  // namespace sc
+
+#endif  // SC_SHUTTERS

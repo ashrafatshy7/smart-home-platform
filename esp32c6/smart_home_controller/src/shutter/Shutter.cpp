@@ -1,4 +1,5 @@
 #include "Shutter.h"
+#if SC_SHUTTERS
 
 #include <math.h>
 
@@ -188,3 +189,5 @@ void Shutter::eraseSaved() {
 }
 
 }  // namespace sc
+
+#endif  // SC_SHUTTERS

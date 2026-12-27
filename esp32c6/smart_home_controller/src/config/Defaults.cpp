@@ -14,6 +14,7 @@ void readMac(uint8_t mac[6]) {
   if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) memset(mac, 0, 6);
 }
 
+#if SC_REMOTES
 // Remotes captured with rf_frequency_test (see the project README, section 6).
 // Remote 1 is assigned to shutter 1 and remote 2 to shutter 2; change it in the
 // settings or with "learn" if the shutters are the other way round.
@@ -27,6 +28,7 @@ constexpr FactoryRemote kFactoryRemotes[] = {
     {0x530E00, 0x0100, 0x0B, 0x8B, 0x23, 0x5A, 0x43, 0xC3},  // remote 2
 };
 
+#endif
 }  // namespace
 
 void defaultHostname(char* out, size_t cap) {
@@ -41,6 +43,7 @@ void deviceUid(char* out, size_t cap) {
   snprintf(out, cap, "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 }
 
+#if SC_SHUTTERS
 void makeDefaultShutter(ShutterConfig& s, uint8_t index, const Relays& relays, const Buttons& buttons) {
   memset(&s, 0, sizeof(s));
   s.present = true;
@@ -51,6 +54,7 @@ void makeDefaultShutter(ShutterConfig& s, uint8_t index, const Relays& relays, c
   s.travelDownMs = 25000;
   s.endOverrunMs = 3000;
 
+#if SC_REMOTES
   RemoteCodes& r = s.rf;
   r.remoteId = 0;
   r.channel = 0;
@@ -68,10 +72,13 @@ void makeDefaultShutter(ShutterConfig& s, uint8_t index, const Relays& relays, c
     r.downRelease = f.downRelease;
   }
 
+#endif
   s.relay = RelayConfig{relays.up, relays.down, 500};
   s.buttons = buttons;
 }
 
+#endif
+#if SC_LIGHTS
 void makeDefaultLight(LightConfig& l, uint8_t index, const Relay& relay, const Button& button) {
   memset(&l, 0, sizeof(l));
   l.present = true;
@@ -82,6 +89,7 @@ void makeDefaultLight(LightConfig& l, uint8_t index, const Relay& relay, const B
   l.buttonPin = button.pin;
 }
 
+#endif
 void makeDefaultConfig(AppConfig& c) {
   memset(&c, 0, sizeof(c));
 
@@ -105,16 +113,22 @@ void makeDefaultConfig(AppConfig& c) {
   strlcpy(c.mqtt.baseTopic, c.device.hostname, sizeof(c.mqtt.baseTopic));
   strlcpy(c.mqtt.discoveryPrefix, "homeassistant", sizeof(c.mqtt.discoveryPrefix));
   c.mqtt.keepaliveS = 30;
+#if SC_SHUTTERS
   c.mqtt.positionReportMs = 1000;
+#endif
 
-  c.rf.rxPin = 2;  // the 433 MHz receiver
+#if SC_REMOTES
+  c.rf.rxPin = kFactoryRxPin;  // the 433 MHz receiver
   c.rf.glitchUs = 100;
   c.rf.pressEndMs = 700;
   c.rf.timing = aok::Timing{0xA3, 5200, 530, 270, 565, 565, 5030};
+#endif
 
   c.buttons.debounceMs = 40;
+#if SC_SHUTTERS
   c.buttons.longPressMs = 1500;
   c.buttons.longPressAll = false;
+#endif
 
 #ifdef PIN_RGB_LED
   c.led.pin = PIN_RGB_LED;
@@ -124,10 +138,14 @@ void makeDefaultConfig(AppConfig& c) {
   c.led.brightness = 40;
 
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
+#if SC_SHUTTERS
     makeDefaultShutter(c.shutters[i], i, Relays{kNoPin, kNoPin}, Buttons{kNoPin, kNoPin, kNoPin});
     c.shutters[i].present = false;
+#endif
+#if SC_LIGHTS
     makeDefaultLight(c.lights[i], i, Relay{kNoPin}, Button{kNoPin});
     c.lights[i].present = false;
+#endif
   }
   for (const Device* d = Device::first(); d; d = d->next()) d->addDefaults(c);
 }

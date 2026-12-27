@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../../Features.h"
+
 namespace sc {
 namespace ha {
 
@@ -29,10 +31,14 @@ struct Entity {
   bool password;  // Text: masked input
 };
 
+#if SC_SHUTTERS
 // Settings of one shutter: under shutters[N] in the JSON.
 const Entity* shutterEntities(size_t& count);
+#endif
+#if SC_LIGHTS
 // Settings of one light: under lights[N] in the JSON.
 const Entity* lightEntities(size_t& count);
+#endif
 // Settings of the whole controller: at the JSON root.
 const Entity* deviceEntities(size_t& count);
 

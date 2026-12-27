@@ -23,6 +23,7 @@ struct ChannelState {
   uint32_t revision;  // changes with every visible change of this channel
   CommandSource lastSource;  // origin of the last accepted command
 
+#if SC_SHUTTERS
   // Cover
   float position;          // 0 = closed .. 100 = open
   bool positionEstimated;  // true when computed from travel times, not measured
@@ -31,14 +32,19 @@ struct ChannelState {
   bool hasTarget;
   float target;            // where a running move ends (only when hasTarget)
   const char* stateName;   // opening / closing / open / closed / stopped
+#endif
 
+#if SC_LIGHTS
   // OnOff
   bool on;
+#endif
 };
 
 const char* toString(Capability c);
 // The name of this kind in the MQTT topics: "shutter" (shutterN/set) or "light" (lightN/set).
 const char* topicOf(Capability c);
+// Its list in the settings: "shutters" or "lights".
+const char* settingsListOf(Capability c);
 
 // {"ch":1,"name":"Salon","cap":"cover","state":"open","position":100,...}: the same
 // for the app at home and for the cloud.

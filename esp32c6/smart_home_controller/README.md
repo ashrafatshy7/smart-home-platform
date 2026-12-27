@@ -38,6 +38,26 @@ One switch, `SC_PRODUCTION` in `src/core/Build.h`:
 
 Only the address of the Express server is written there; the server tells the device where the MQTT broker is. Both builds only use encrypted connections (https, mqtts) and check the certificates against the public authorities.
 
+## Only what the board needs: Features.h
+
+`Features.h`, next to the sketch, chooses what is compiled:
+
+| Switch | What it adds |
+|---|---|
+| `SC_SHUTTERS` | shutters: relays, position, travel times, their buttons |
+| `SC_REMOTES` | the 433 MHz receiver, the original remotes and learning them; only together with `SC_SHUTTERS` |
+| `SC_LIGHTS` | lights |
+
+A part that is `0` is not in the firmware: no code, settings, commands or Home Assistant entities. Wi-Fi, the app, the cloud, MQTT, the pairing buttons and updates are always there. A `Shutter` or `Light` line of a part that is `0` does not compile (*does not name a type*).
+
+The web page in [`configurator/`](../../configurator/README.md) sets these switches and the device lines for each board, compiles and uploads, without changing this folder.
+
+- Without the receiver, GPIO 2 is free for something else.
+- **Uploading a firmware with fewer parts forgets the settings of the others** at the next change of a setting: names, travel times, learned remotes. Saved shutter positions are cleared at the first start without shutters. A later firmware with the part starts from the factory values, and the receiver is on GPIO 2 again.
+- **Home Assistant over MQTT** keeps the entities of a part that was there before. Delete the controller's device in Home Assistant once and restart the controller: it comes back with the right ones.
+
+Sizes (3.6.0): everything 1.74 MB, shutters without remotes 1.71 MB, only lights 1.68 MB. Most of a firmware is Wi-Fi and encryption.
+
 ## Build and upload
 
 Arduino IDE, Espressif **esp32 core 4.0.0**, and the **ArduinoJson 7** library (already installed). No other libraries are needed: MQTT, ESPTouch V2 (`esp_smartconfig`), Espressif network provisioning and the HTTP/WebSocket server all come with the core.
@@ -351,13 +371,16 @@ loglevel debug | restart | factory-reset
 
 ```
 smart_home_controller.ino      the list of shutters and lights and the pairing buttons; starts sc::App
+Features.h                  which parts are compiled: shutters, remotes, lights
 src/app/App                 creates and runs every module
 src/config/                 Config (structs), Defaults, ConfigStore (JSON in NVS, patch, validation), PinRules
-src/device/                 Device (base class and list of everything on the board), Channel (the state it reports)
+src/device/                 Device (base class and list of everything on the board), Channel (the state it reports),
+                            JsonCommand (a command over MQTT)
 src/light/                  Light (the device: one relay and its button)
 src/shutter/                Shutter (the device), ShutterModel (position), MotorDriver, RelayMotorDriver,
-                            ShutterController (remotes, learning, commands for all)
-src/rf/                     AokProtocol (codec + decoder, pure C++), RfReceiver (ISR + decoder)
+                            ShutterController (commands for all), ShutterButtons (the push buttons)
+src/rf/                     AokProtocol (codec + decoder, pure C++), RfReceiver (ISR + decoder),
+                            RemoteControl (which remote moves which shutter, learning)
 src/net/ProvisioningFsm     Wi-Fi state machine (UNCONFIGURED … READY, RECONNECTING, ERROR), pure C++
 src/net/WifiService         station, EZ mode (ESPTouch V2), AP mode (network_provisioning, Security 2), mDNS, OTA
 src/net/LocalServer/Api     HTTP + WebSocket server: /api/v1/info, claim, authenticated session (docs/PROTOCOL.md)
@@ -366,7 +389,7 @@ src/net/                    MqttService, HaBridge (covers, lights, settings, dis
 src/cloud/                  CloudLink (joining an account, the encrypted connection), CloudProtocol (pure C++), CloudServer (addresses)
 src/sync/                   SyncManager (state with a growing revision), SyncCore (pure C++)
 src/identity/               SetupCode (derivations), DeviceIdentity (ID + setup code in NVS), ClientRegistry (paired apps)
-src/input/                  ButtonManager, Pairing (the line in the sketch), Debouncer, StopGesture (Wi-Fi gesture, pure C++)
+src/input/                  ButtonManager (pairing and reset buttons), Pairing (the line in the sketch), Debouncer, StopGesture (Wi-Fi gesture, pure C++)
 src/ui/                     LedPattern (pure C++), StatusLed, SerialConsole
 src/core/                   Types, Log, System, Hex, Version, Sha256 (SHA-256 / HMAC), MainBridge (httpd task → loop)
 test/                       host unit tests (run on the computer, no board needed)
@@ -386,4 +409,4 @@ Design notes:
 ./test/run_tests.sh
 ```
 
-These run on the computer, no board needed: SHA-256 / HMAC (FIPS and RFC 4231 vectors), setup code, identity and protocol MACs (checked against `docs/protocol-test-vectors.json`, the same vectors the app's tests use), the STOP gesture (holds of 3, 4.99, 5, 7, 9.9, 10 and 15 s, one button, staggered presses, bounce, glitches, `millis()` overflow), the provisioning state machine (EZ success and failures, fallback to AP once, AP timeout restoring the old network, wrong password, reconnect backoff, overflow), the LED patterns and the paired-app registry, plus the RF codec and decoder (every code from the main README, jitter, interference spikes, press + release, repair, noise), the shutter position model (separate up/down times, overrun, dead time, reversing), and the configuration (defaults, JSON round trip, patches in seconds, secrets, rejected changes, shutters and lights that are added, changed, reordered and removed in the sketch, the storage of firmware 3.3 and 3.4, older stored formats including the two-receiver and transmitter settings of 1.1, which changes need a restart, every Home Assistant entity pointing at a real setting, corrupt storage).
+These run on the computer, no board needed: SHA-256 / HMAC (FIPS and RFC 4231 vectors), setup code, identity and protocol MACs (checked against `docs/protocol-test-vectors.json`, the same vectors the app's tests use), the STOP gesture (holds of 3, 4.99, 5, 7, 9.9, 10 and 15 s, one button, staggered presses, bounce, glitches, `millis()` overflow), the provisioning state machine (EZ success and failures, fallback to AP once, AP timeout restoring the old network, wrong password, reconnect backoff, overflow), the LED patterns and the paired-app registry, plus the RF codec and decoder (every code from the main README, jitter, interference spikes, press + release, repair, noise), the shutter position model (separate up/down times, overrun, dead time, reversing), and the configuration (defaults, JSON round trip, patches in seconds, secrets, rejected changes, shutters and lights that are added, changed, reordered and removed in the sketch, the storage of firmware 3.3 and 3.4, older stored formats including the two-receiver and transmitter settings of 1.1, which changes need a restart, every Home Assistant entity pointing at a real setting, corrupt storage). `parts_test.cpp` is built once for each of the five possible choices in `Features.h`.

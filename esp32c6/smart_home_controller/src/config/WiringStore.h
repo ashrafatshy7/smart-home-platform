@@ -26,9 +26,11 @@ class WiringStore {
   // another, and with `board` also the pins that belong to no device.
   static void copy(const AppConfig& from, AppConfig& to, DeviceMask devices, bool board);
 
+#if SC_SHUTTERS
   // Firmware before 3.4 did not store the pins of the constructors: it always had these
   // two shutters. False for any other number.
   static bool pinsBefore34(uint8_t index, Relays& relays, Buttons& buttons);
+#endif
 };
 
 }  // namespace sc

@@ -3,6 +3,9 @@
 // A GPIO interrupt stores every pulse length in a ring buffer; the main loop feeds
 // them to an aok::Decoder, which reports each key press once.
 
+#include "../core/Types.h"
+#if SC_REMOTES
+
 #include <Arduino.h>
 
 #include "../config/Config.h"
@@ -75,3 +78,5 @@ class RfReceiver {
 };
 
 }  // namespace sc
+
+#endif  // SC_REMOTES

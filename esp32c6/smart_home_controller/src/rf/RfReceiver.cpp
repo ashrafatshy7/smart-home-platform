@@ -1,4 +1,5 @@
 #include "RfReceiver.h"
+#if SC_REMOTES
 
 #include <soc/gpio_reg.h>
 
@@ -115,3 +116,5 @@ RfReceiver::Stats RfReceiver::stats() const {
 const RfEvent& RfReceiver::recent(uint8_t i) const { return recent_[(recentHead_ + i) % kRecent]; }
 
 }  // namespace sc
+
+#endif  // SC_REMOTES

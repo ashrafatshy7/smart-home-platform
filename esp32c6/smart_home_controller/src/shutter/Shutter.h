@@ -14,6 +14,9 @@
 //  * The saved position is removed when a movement starts and written after it. After a
 //    power cut in between there is none: the position is unknown (see ShutterModel.h).
 
+#include "../core/Types.h"
+#if SC_SHUTTERS
+
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -80,3 +83,5 @@ class Shutter : public Device {
 };
 
 }  // namespace sc
+
+#endif  // SC_SHUTTERS

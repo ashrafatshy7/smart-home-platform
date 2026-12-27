@@ -32,6 +32,7 @@ const char* toString(DeviceAction a) {
   return "?";
 }
 
+#if SC_SHUTTERS
 const char* toString(MotorCommand c) {
   switch (c) {
     case MotorCommand::Up: return "up";
@@ -41,16 +42,22 @@ const char* toString(MotorCommand c) {
   return "?";
 }
 
+#endif
 bool parseAction(const char* s, DeviceAction& out) {
   if (!s) return false;
+#if SC_SHUTTERS
   if (!strcasecmp(s, "open") || !strcasecmp(s, "up")) { out = DeviceAction::Open; return true; }
   if (!strcasecmp(s, "close") || !strcasecmp(s, "down")) { out = DeviceAction::Close; return true; }
   if (!strcasecmp(s, "stop")) { out = DeviceAction::Stop; return true; }
+#endif
+#if SC_LIGHTS
   if (!strcasecmp(s, "on")) { out = DeviceAction::On; return true; }
   if (!strcasecmp(s, "off")) { out = DeviceAction::Off; return true; }
+#endif
   return false;
 }
 
+#if SC_SHUTTERS
 bool parsePercent(const char* s, float& out) {
   if (!s || !*s || strspn(s, "0123456789.") != strlen(s)) return false;
   char* end = nullptr;
@@ -68,4 +75,5 @@ bool parseMotorCommand(const char* s, MotorCommand& out) {
   return false;
 }
 
+#endif
 }  // namespace sc

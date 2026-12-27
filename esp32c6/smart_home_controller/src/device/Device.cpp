@@ -41,7 +41,14 @@ Device* Device::find(int number) {
 }
 
 Device* Device::ofTopic(const char* topic, const char*& rest) {
-  for (const Capability c : {Capability::Cover, Capability::OnOff}) {
+  for (const Capability c : {
+#if SC_SHUTTERS
+           Capability::Cover,
+#endif
+#if SC_LIGHTS
+           Capability::OnOff,
+#endif
+       }) {
     const char* name = topicOf(c);
     const size_t n = strlen(name);
     if (strncmp(topic, name, n) != 0 || topic[n] < '1' || topic[n] > '9') continue;

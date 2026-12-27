@@ -1,4 +1,5 @@
 #include "AokProtocol.h"
+#if SC_REMOTES
 
 #include <string.h>
 
@@ -287,3 +288,5 @@ bool Decoder::pop(PressCode& out) {
 
 }  // namespace aok
 }  // namespace sc
+
+#endif  // SC_REMOTES

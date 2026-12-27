@@ -48,6 +48,7 @@ class Reader {
     out = static_cast<T>(v);
   }
 
+#if SC_SHUTTERS
   // Seconds in the JSON, milliseconds in the struct (decimals allowed, e.g. 24.5).
   void seconds(const char* key, uint32_t& outMs, float minS, float maxS) {
     if (!has(key)) return;
@@ -59,6 +60,7 @@ class Reader {
     outMs = static_cast<uint32_t>(lroundf(s * 1000.0f));
   }
 
+#endif
   void boolean(const char* key, bool& out) {
     if (!has(key)) return;
     JsonVariantConst v = obj_[key];
@@ -80,6 +82,7 @@ class Reader {
     strlcpy(out, s, cap);
   }
 
+#if SC_REMOTES
   // Hex text such as "A31000"; exactly `digits` long when exact is set.
   void hex(const char* key, uint32_t& out, uint8_t digits) {
     if (!has(key)) return;
@@ -104,6 +107,8 @@ class Reader {
     out = static_cast<int16_t>(v);
   }
 
+#endif
+#if SC_REMOTES
   // The first entry of a list of GPIO numbers (an empty list = no pin).
   void firstPin(const char* key, int8_t& out) {
     if (!has(key)) return;
@@ -114,6 +119,7 @@ class Reader {
     out = static_cast<int8_t>(p);
   }
 
+#endif
   String path(const char* key) const { return path_.length() ? path_ + "." + key : String(key); }
 
  private:
@@ -137,6 +143,7 @@ class Reader {
     return false;
   }
 
+#if SC_SHUTTERS
   static bool toFloat(JsonVariantConst v, float& out) {
     if (v.is<double>()) {
       out = v.as<float>();
@@ -151,6 +158,7 @@ class Reader {
     return false;
   }
 
+#endif
   static String rangeText(long min, long max) { return String("must be between ") + min + " and " + max; }
 
   void fail(const char* key, const String& why) { addLine(errors_, path(key) + " " + why); }
@@ -160,6 +168,7 @@ class Reader {
   String& errors_;
 };
 
+#if SC_REMOTES
 void hexOut(JsonObject o, const char* key, uint32_t value, uint8_t digits) {
   char buf[9];
   toHex(value, digits, buf);
@@ -174,9 +183,12 @@ void commandOut(JsonObject o, const char* key, int16_t value) {
   hexOut(o, key, static_cast<uint32_t>(value), 2);
 }
 
+#endif
+#if SC_SHUTTERS
 // double, so 23.3 s is written as 23.3 and not 23.29999924.
 double msToS(uint32_t ms) { return static_cast<double>(ms) / 1000.0; }
 
+#endif
 // ------------------------------------------------------------ JSON merge
 
 bool isSecretMask(JsonVariantConst v) {
@@ -229,6 +241,7 @@ class PinUsage {
     }
   }
 
+#if SC_SHUTTERS
   void claimShutter(const ShutterConfig& s, const String& path) {
     if (s.relay.upPin == kNoPin || s.relay.downPin == kNoPin)
       addLine(errors_, path + ".relay: up_pin and down_pin are required");
@@ -239,16 +252,21 @@ class PinUsage {
     claim(s.buttons.down, pins::Use::Input, path + ".buttons.down");
   }
 
+#endif
+#if SC_LIGHTS
   void claimLight(const LightConfig& l, const String& path) {
     if (l.relayPin == kNoPin) addLine(errors_, path + ".relay: pin is required");
     claim(l.relayPin, pins::Use::Output, path + ".relay.pin");
     claim(l.buttonPin, pins::Use::Input, path + ".button");
   }
 
+#endif
   void claimBoard(const AppConfig& c) {
     claim(c.device.resetPin, pins::Use::ResetButton, "device.reset_pin");
     claim(c.led.pin, pins::Use::Led, "led.pin");
+#if SC_REMOTES
     claim(c.rf.rxPin, pins::Use::Input, "rf.rx_pin");
+#endif
   }
 
   uint8_t count() const { return count_; }
@@ -263,8 +281,12 @@ class PinUsage {
   String& warnings_;
 };
 
+#if SC_SHUTTERS
 String shutterPath(uint8_t index) { return String("shutters[") + (index + 1) + "]"; }
+#endif
+#if SC_LIGHTS
 String lightPath(uint8_t index) { return String("lights[") + (index + 1) + "]"; }
+#endif
 
 // Pins from the constructors that cannot be used (taken, or not on this chip) are a
 // mistake in the sketch, not in the settings: only that device is left out, everything
@@ -273,20 +295,26 @@ void leaveOutConflicts(AppConfig& c, DeviceMask mayLeave, String& messages) {
   String errors, unused;
   PinUsage pins(errors, unused);
   pins.claimBoard(c);
+  auto check = [&](bool sure, uint8_t i, bool& present, const char* what, auto claim) {
+    if (!present || sure == static_cast<bool>(mayLeave >> i & 1)) return;
+    const uint8_t count = pins.count();
+    errors = "";
+    claim();
+    if (sure || errors.length() == 0) return;
+    pins.giveBack(count);
+    addLine(messages, String(what) + (i + 1) + " is not used, check its pins in the sketch:\n" + errors);
+    present = false;
+  };
   for (const bool sure : {true, false}) {
     for (uint8_t i = 0; i < kMaxDevices; ++i) {
+#if SC_SHUTTERS
       ShutterConfig& s = c.shutters[i];
+      check(sure, i, s.present, "Shutter ", [&] { pins.claimShutter(s, shutterPath(i)); });
+#endif
+#if SC_LIGHTS
       LightConfig& l = c.lights[i];
-      if (!(s.present || l.present) || sure == static_cast<bool>(mayLeave >> i & 1)) continue;
-      const uint8_t count = pins.count();
-      errors = "";
-      if (s.present) pins.claimShutter(s, shutterPath(i));
-      else pins.claimLight(l, lightPath(i));
-      if (sure || errors.length() == 0) continue;
-      pins.giveBack(count);
-      addLine(messages, String(s.present ? "Shutter " : "Light ") + (i + 1) +
-                            " is not used, check its pins in the sketch:\n" + errors);
-      s.present = l.present = false;
+      check(sure, i, l.present, "Light ", [&] { pins.claimLight(l, lightPath(i)); });
+#endif
     }
   }
 }
@@ -315,12 +343,13 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
   auto secret = [mask](const char* s) -> const char* { return (mask && s[0]) ? kSecretMask : s; };
   root["version"] = kSchemaVersion;
 
+#if SC_SHUTTERS
   // Shutters first: they are what is edited most (travel times, pins, remotes).
   JsonArray shutters = root["shutters"].to<JsonArray>();
-  uint8_t count = 0;
+  uint8_t shutterCount = 0;
   for (uint8_t i = 0; i < kMaxDevices; ++i)
-    if (c.shutters[i].present) count = i + 1;
-  for (uint8_t i = 0; i < count; ++i) {
+    if (c.shutters[i].present) shutterCount = i + 1;
+  for (uint8_t i = 0; i < shutterCount; ++i) {
     const ShutterConfig& s = c.shutters[i];
     JsonObject o = shutters.add<JsonObject>();
     if (!s.present) continue;
@@ -339,6 +368,7 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
     btn["stop"] = s.buttons.stop;
     btn["down"] = s.buttons.down;
 
+#if SC_REMOTES
     JsonObject rc = o["remote"].to<JsonObject>();
     rc["listen"] = s.rf.listen;
     hexOut(rc, "remote_id", s.rf.remoteId, 6);
@@ -349,13 +379,16 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
     commandOut(rc, "stop_release", s.rf.stopRelease);
     commandOut(rc, "down", s.rf.down);
     commandOut(rc, "down_release", s.rf.downRelease);
+#endif
   }
+#endif
 
+#if SC_LIGHTS
   JsonArray lights = root["lights"].to<JsonArray>();
-  count = 0;
+  uint8_t lightCount = 0;
   for (uint8_t i = 0; i < kMaxDevices; ++i)
-    if (c.lights[i].present) count = i + 1;
-  for (uint8_t i = 0; i < count; ++i) {
+    if (c.lights[i].present) lightCount = i + 1;
+  for (uint8_t i = 0; i < lightCount; ++i) {
     const LightConfig& s = c.lights[i];
     JsonObject o = lights.add<JsonObject>();
     if (!s.present) continue;
@@ -364,6 +397,7 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
     rl["pin"] = s.relayPin;
     o["button"] = s.buttonPin;
   }
+#endif
 
   JsonObject d = root["device"].to<JsonObject>();
   d["name"] = c.device.name;
@@ -395,8 +429,11 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
   m["base_topic"] = c.mqtt.baseTopic;
   m["discovery_prefix"] = c.mqtt.discoveryPrefix;
   m["keepalive_s"] = c.mqtt.keepaliveS;
+#if SC_SHUTTERS
   m["position_report_ms"] = c.mqtt.positionReportMs;
+#endif
 
+#if SC_REMOTES
   JsonObject r = root["rf"].to<JsonObject>();
   r["rx_pin"] = c.rf.rxPin;
   r["rx_glitch_us"] = c.rf.glitchUs;
@@ -409,11 +446,14 @@ void ConfigStore::toJson(const AppConfig& c, JsonObject root, bool mask) {
   t["long_us"] = c.rf.timing.longUs;
   t["closing_us"] = c.rf.timing.closingUs;
   t["silence_us"] = c.rf.timing.silenceUs;
+#endif
 
   JsonObject b = root["buttons"].to<JsonObject>();
   b["debounce_ms"] = c.buttons.debounceMs;
+#if SC_SHUTTERS
   b["long_press_ms"] = c.buttons.longPressMs;
   b["long_press_all"] = c.buttons.longPressAll;
+#endif
 
   JsonObject l = root["led"].to<JsonObject>();
   l["pin"] = c.led.pin;
@@ -462,8 +502,11 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
     m.text("base_topic", c.mqtt.baseTopic, sizeof(c.mqtt.baseTopic));
     m.text("discovery_prefix", c.mqtt.discoveryPrefix, sizeof(c.mqtt.discoveryPrefix));
     m.integer("keepalive_s", c.mqtt.keepaliveS, 5, 3600);
+#if SC_SHUTTERS
     m.integer("position_report_ms", c.mqtt.positionReportMs, 200, 60000);
+#endif
   }
+#if SC_REMOTES
   {
     Reader r = top.child("rf");
     // Before 1.2 there were up to two receivers (rx_pins in 1.0, rx_pin_1/2 in 1.1)
@@ -484,11 +527,14 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
     t.integer("closing_us", c.rf.timing.closingUs, 50, aok::kMaxPulseUs);
     t.integer("silence_us", c.rf.timing.silenceUs, 1000, aok::kMaxPulseUs);
   }
+#endif
   {
     Reader b = top.child("buttons");
     b.integer("debounce_ms", c.buttons.debounceMs, 5, 500);
+#if SC_SHUTTERS
     b.integer("long_press_ms", c.buttons.longPressMs, 300, 10000);
     b.boolean("long_press_all", c.buttons.longPressAll);
+#endif
   }
   {
     Reader l = top.child("led");
@@ -496,6 +542,7 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
     l.integer("brightness", c.led.brightness, 0, 255);
   }
 
+#if SC_SHUTTERS
   if (top.has("shutters")) {
     JsonArrayConst arr = root["shutters"].as<JsonArrayConst>();
     if (arr.isNull()) {
@@ -524,6 +571,7 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
         btn.integer("stop", s.buttons.stop, -1, 63);
         btn.integer("down", s.buttons.down, -1, 63);
 
+#if SC_REMOTES
         Reader rc = o.child("remote");
         rc.boolean("listen", s.rf.listen);
         rc.hex("remote_id", s.rf.remoteId, 6);
@@ -536,10 +584,13 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
         rc.commandByte("stop_release", s.rf.stopRelease);
         rc.commandByte("down", s.rf.down);
         rc.commandByte("down_release", s.rf.downRelease);
+#endif
       }
     }
   }
+#endif
 
+#if SC_LIGHTS
   if (top.has("lights")) {
     JsonArrayConst arr = root["lights"].as<JsonArrayConst>();
     if (arr.isNull()) {
@@ -559,6 +610,7 @@ void ConfigStore::fromJson(JsonObjectConst root, AppConfig& c, String& errors) {
       }
     }
   }
+#endif
 }
 
 // ============================================================ validation
@@ -578,14 +630,17 @@ bool ConfigStore::validate(const AppConfig& c, String& errors, String& warnings)
   if (!validTopic(c.mqtt.baseTopic)) addLine(errors, "mqtt.base_topic must not be empty or contain + # space or a leading/trailing /");
   if (!validTopic(c.mqtt.discoveryPrefix)) addLine(errors, "mqtt.discovery_prefix is not a valid topic");
 
+#if SC_REMOTES
   const aok::Timing& t = c.rf.timing;
   if (t.shortUs >= t.longUs) addLine(errors, "rf.timing.short_us must be shorter than rf.timing.long_us");
   if (c.rf.pressEndMs * 1000UL <= 2UL * t.frameUs())
     addLine(warnings, "rf.press_end_ms is shorter than two frames: one key press may be seen twice");
+#endif
 
   PinUsage pins(errors, warnings);
   pins.claimBoard(c);
 
+#if SC_SHUTTERS
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     const ShutterConfig& s = c.shutters[i];
     if (!s.present) continue;
@@ -598,6 +653,7 @@ bool ConfigStore::validate(const AppConfig& c, String& errors, String& warnings)
     if (s.endOverrunMs == 0)
       addLine(warnings, p + ".end_overrun_s is 0: the relays switch off exactly at the computed end, the shutter may stop short");
 
+#if SC_REMOTES
     if (s.rf.listen && remoteConfigured(s.rf)) {
       if (c.rf.rxPin == kNoPin) addLine(warnings, p + ".remote.listen is on but no receiver pin (rf.rx_pin) is set");
       for (uint8_t k = 0; k < i; ++k) {
@@ -606,8 +662,11 @@ bool ConfigStore::validate(const AppConfig& c, String& errors, String& warnings)
           addLine(warnings, p + ".remote is the same remote as shutters[" + (k + 1) + "]: one press moves both");
       }
     }
+#endif
   }
+#endif
 
+#if SC_LIGHTS
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     const LightConfig& l = c.lights[i];
     if (!l.present) continue;
@@ -617,6 +676,7 @@ bool ConfigStore::validate(const AppConfig& c, String& errors, String& warnings)
       if (c.lights[k].present && !strcmp(c.lights[k].name, l.name)) addLine(warnings, p + ".name is the same as lights[" + (k + 1) + "]");
     pins.claimLight(l, p);
   }
+#endif
 
   return errors.length() == errorsBefore;
 }
@@ -643,15 +703,20 @@ static bool readStored(std::unique_ptr<char[]>& buf, size_t& len, String& messag
   return ok;
 }
 
+#if SC_SHUTTERS
 // This entry of the shutters list has the pins of both relays.
 static bool describesRelays(JsonObjectConst shutter) {
   JsonObjectConst r = shutter["relay"];
   return !r["up_pin"].isNull() && !r["down_pin"].isNull();
 }
 
-// The same for an entry of the lights list.
+#endif
+#if SC_LIGHTS
+// This entry of the lights list has the pin of the relay.
 static bool describesRelay(JsonObjectConst light) { return !light["relay"]["pin"].isNull(); }
 
+#endif
+#if SC_SHUTTERS
 // The constructor pins that these settings were stored with.
 static bool storedCodePins(JsonObjectConst shutter, uint8_t index, Relays& relays, Buttons& buttons) {
   JsonArrayConst p = shutter["code_pins"];
@@ -661,6 +726,7 @@ static bool storedCodePins(JsonObjectConst shutter, uint8_t index, Relays& relay
   return true;
 }
 
+#endif
 // `loaded` has the stored settings on top of `base` (the constructors and the second copy
 // of the pins). Stored pins count only while the constructor is still the one they
 // were stored with; otherwise the pins of `base` are used.
@@ -669,6 +735,7 @@ static bool storedCodePins(JsonObjectConst shutter, uint8_t index, Relays& relay
 static DeviceMask adoptStoredPins(JsonObjectConst root, const AppConfig& base, AppConfig& loaded,
                                   DeviceMask& stored) {
   DeviceMask other = 0;
+#if SC_SHUTTERS
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     ShutterConfig& s = loaded.shutters[i];
     if (!s.present) continue;
@@ -694,6 +761,8 @@ static DeviceMask adoptStoredPins(JsonObjectConst root, const AppConfig& base, A
       stored |= bit;
     }
   }
+#endif
+#if SC_LIGHTS
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     LightConfig& l = loaded.lights[i];
     if (!l.present) continue;
@@ -717,6 +786,7 @@ static DeviceMask adoptStoredPins(JsonObjectConst root, const AppConfig& base, A
       stored |= bit;
     }
   }
+#endif
   return other;
 }
 
@@ -752,16 +822,20 @@ bool ConfigStore::loadStored(AppConfig& cfg, DeviceMask& stored) {
     return false;
   }
   // Settings of a device that the sketch does not have any more.
-  for (const bool light : {false, true}) {
-    JsonArray list = doc[light ? "lights" : "shutters"];
+  auto forget = [&doc](const char* key, const char* what, auto present) {
+    JsonArray list = doc[key];
     for (size_t i = 0; i < list.size(); ++i) {
-      const bool present = i < kMaxDevices && (light ? cfg.lights[i].present : cfg.shutters[i].present);
-      if (present || list[i].size() == 0) continue;
-      SC_LOGW(kTag, "%s %u is not in the sketch any more: its settings are not used", light ? "Light" : "Shutter",
-              static_cast<unsigned>(i + 1));
+      if ((i < kMaxDevices && present(i)) || list[i].size() == 0) continue;
+      SC_LOGW(kTag, "%s %u is not in the sketch any more: its settings are not used", what, static_cast<unsigned>(i + 1));
       list[i].to<JsonObject>();
     }
-  }
+  };
+#if SC_SHUTTERS
+  forget("shutters", "Shutter", [&cfg](size_t i) { return cfg.shutters[i].present; });
+#endif
+#if SC_LIGHTS
+  forget("lights", "Light", [&cfg](size_t i) { return cfg.lights[i].present; });
+#endif
 
   // On the heap: the stack of the main loop is small.
   std::unique_ptr<AppConfig> loaded(new (std::nothrow) AppConfig(cfg));
@@ -827,6 +901,7 @@ bool ConfigStore::loadStored(AppConfig& cfg, DeviceMask& stored) {
 bool ConfigStore::saveJson(const AppConfig& cfg) {
   JsonDocument doc;
   toJson(cfg, doc.to<JsonObject>(), false);
+#if SC_SHUTTERS
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     const ShutterConfig& s = cfg.shutters[i];
     if (!s.present) continue;
@@ -834,6 +909,8 @@ bool ConfigStore::saveJson(const AppConfig& cfg) {
     JsonArray p = o["code_pins"].to<JsonArray>();
     for (int8_t pin : {s.codeRelays.up, s.codeRelays.down, s.codeButtons.up, s.codeButtons.stop, s.codeButtons.down}) p.add(pin);
   }
+#endif
+#if SC_LIGHTS
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     const LightConfig& l = cfg.lights[i];
     if (!l.present) continue;
@@ -842,6 +919,7 @@ bool ConfigStore::saveJson(const AppConfig& cfg) {
     p.add(l.codeRelay.pin);
     p.add(l.codeButton.pin);
   }
+#endif
   String text;
   serializeJson(doc, text);
   // Out of memory leaves parts out: never store that over good settings.
@@ -886,19 +964,27 @@ void ConfigStore::copyLiveSettings(const AppConfig& from, AppConfig& to) {
   to.device.logLevel = from.device.logLevel;
   to.led.brightness = from.led.brightness;
   to.buttons = from.buttons;
+#if SC_SHUTTERS
   to.mqtt.positionReportMs = from.mqtt.positionReportMs;
+#endif
   to.prov = from.prov;  // read live by the provisioning state machine
   memcpy(to.device.name, from.device.name, sizeof(to.device.name));  // names: the app renames without a restart
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
+#if SC_SHUTTERS
     const ShutterConfig& f = from.shutters[i];
     ShutterConfig& t = to.shutters[i];
     t.travelUpMs = f.travelUpMs;
     t.travelDownMs = f.travelDownMs;
     t.endOverrunMs = f.endOverrunMs;
     t.relay.deadTimeMs = f.relay.deadTimeMs;
+#if SC_REMOTES
     t.rf = f.rf;  // remote codes are read live by the receiver
+#endif
     memcpy(t.name, f.name, sizeof(t.name));
+#endif
+#if SC_LIGHTS
     memcpy(to.lights[i].name, from.lights[i].name, sizeof(to.lights[i].name));
+#endif
   }
 }
 

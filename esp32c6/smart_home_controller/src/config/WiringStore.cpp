@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../core/Log.h"
+#include "Defaults.h"
 
 namespace sc {
 namespace {
@@ -77,20 +78,28 @@ Record recordOf(const AppConfig& c) {
   r.version = kVersion;
   r.resetPin = c.device.resetPin;
   r.ledPin = c.led.pin;
+#if SC_REMOTES
   r.rxPin = c.rf.rxPin;
+#else
+  r.rxPin = kFactoryRxPin;
+#endif
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
+#if SC_SHUTTERS
     const ShutterConfig& s = c.shutters[i];
-    const LightConfig& l = c.lights[i];
     if (s.present)
       r.devices[i] = {kShutter,
                       {{s.relay.upPin, s.relay.downPin}, 1, 1, s.buttons},
                       s.codeRelays,
                       s.codeButtons};
-    else if (l.present)
+#endif
+#if SC_LIGHTS
+    const LightConfig& l = c.lights[i];
+    if (l.present)
       r.devices[i] = {kLight,
                       {{l.relayPin, kNoPin}, 1, 0, {l.buttonPin, kNoPin, kNoPin}},
                       {l.codeRelay.pin, kNoPin},
                       {l.codeButton.pin, kNoPin, kNoPin}};
+#endif
   }
   r.checksum = checksumOf(r);
   return r;
@@ -119,11 +128,13 @@ bool read(Record& r) {
     ok = true;
   } else if (!ok && readAs(prefs, v1, 1)) {
     upgrade(v1, r);
+#if SC_SHUTTERS
     for (uint8_t i = 0; i < 2; ++i) {
       r.devices[i].known = kShutter;
       r.devices[i].wiring = v1.shutters[i];
       WiringStore::pinsBefore34(i, r.devices[i].codeRelays, r.devices[i].codeButtons);
     }
+#endif
     r.checksum = checksumOf(r);
     ok = true;
   }
@@ -133,6 +144,7 @@ bool read(Record& r) {
 
 }  // namespace
 
+#if SC_SHUTTERS
 bool WiringStore::pinsBefore34(uint8_t index, Relays& relays, Buttons& buttons) {
   if (index > 1) return false;
   relays = index == 0 ? Relays{0, 1} : Relays{10, 11};
@@ -140,17 +152,20 @@ bool WiringStore::pinsBefore34(uint8_t index, Relays& relays, Buttons& buttons) 
   return true;
 }
 
+#endif
 DeviceMask WiringStore::load(AppConfig& cfg) {
   Record r;
   if (!read(r)) return 0;
   cfg.device.resetPin = r.resetPin;
   cfg.led.pin = r.ledPin;
+#if SC_REMOTES
   cfg.rf.rxPin = r.rxPin;
+#endif
   DeviceMask known = 0;
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
-    ShutterConfig& s = cfg.shutters[i];
-    LightConfig& l = cfg.lights[i];
     const Entry& stored = r.devices[i];
+#if SC_LIGHTS
+    LightConfig& l = cfg.lights[i];
     if (l.present && stored.known == kLight) {
       if (stored.codeButtons.up == l.codeButton.pin) l.buttonPin = stored.wiring.buttons.up;
       if (stored.codeRelays.up == l.codeRelay.pin) {
@@ -158,6 +173,9 @@ DeviceMask WiringStore::load(AppConfig& cfg) {
         known |= DeviceMask{1} << i;
       }
     }
+#endif
+#if SC_SHUTTERS
+    ShutterConfig& s = cfg.shutters[i];
     if (!s.present || stored.known != kShutter) continue;
     if (stored.codeButtons == s.codeButtons) s.buttons = stored.wiring.buttons;
     if (stored.codeRelays == s.codeRelays) {
@@ -165,6 +183,7 @@ DeviceMask WiringStore::load(AppConfig& cfg) {
       s.relay.downPin = stored.wiring.relays.down;
       known |= DeviceMask{1} << i;
     }
+#endif
   }
   return known;
 }
@@ -188,16 +207,22 @@ void WiringStore::copy(const AppConfig& from, AppConfig& to, DeviceMask devices,
   if (board) {
     to.device.resetPin = from.device.resetPin;
     to.led.pin = from.led.pin;
+#if SC_REMOTES
     to.rf.rxPin = from.rf.rxPin;
+#endif
   }
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
     if (!(devices >> i & 1)) continue;
+#if SC_SHUTTERS
     const uint16_t dead = to.shutters[i].relay.deadTimeMs;
     to.shutters[i].relay = from.shutters[i].relay;
     to.shutters[i].relay.deadTimeMs = dead;
     to.shutters[i].buttons = from.shutters[i].buttons;
+#endif
+#if SC_LIGHTS
     to.lights[i].relayPin = from.lights[i].relayPin;
     to.lights[i].buttonPin = from.lights[i].buttonPin;
+#endif
   }
 }
 

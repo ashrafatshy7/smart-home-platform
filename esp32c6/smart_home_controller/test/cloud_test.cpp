@@ -11,7 +11,7 @@
 #include <string>
 
 #include "../src/cloud/CloudProtocol.h"
-#include "../src/shutter/JsonCommand.h"
+#include "../src/device/JsonCommand.h"
 
 using namespace sc;
 

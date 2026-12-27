@@ -16,6 +16,7 @@
 #include "../src/input/ButtonManager.h"
 #include "../src/input/Pairing.h"
 #include "../src/light/Light.h"
+#include "../src/rf/RemoteControl.h"
 #include "../src/shutter/Shutter.h"
 #include "../src/shutter/ShutterController.h"
 
@@ -104,6 +105,7 @@ struct Board {
   AppConfig cfg;
   ConfigStore store;
   std::unique_ptr<ShutterController> c;
+  std::unique_ptr<RemoteControl> r;
   std::unique_ptr<ButtonManager> b;
   bool ok = false;  // every device could be started
   bool pairingOk = false;
@@ -125,9 +127,11 @@ struct Board {
     construct();
     store.load(cfg);
     c.reset(new ShutterController);
+    r.reset(new RemoteControl);
     b.reset(new ButtonManager);
     ok = Device::beginAll(Device::Context{&cfg, &store});
-    c->begin(cfg, store);
+    c->begin();
+    r->begin(cfg, store, *c);
     pairingOk = b->begin(cfg, *c);
     run(600);  // the reverse delay after a start
   }
@@ -144,7 +148,7 @@ struct Board {
       if (Shutter::at(i)) CHECK(!(up(i) && down(i)));
   }
   void loop(uint32_t now) {
-    c->loop(now);
+    r->loop(now);
     Device::loopAll(now);
   }
   void run(uint32_t ms) {
@@ -169,7 +173,7 @@ struct Board {
 };
 
 void Board::rfRaw(uint32_t id, uint16_t ch, int16_t code) {
-  c->onRfCode(RfEvent{aok::build(0xA3, id, ch, static_cast<uint8_t>(code)), 3, false, gNowMs});
+  r->onRfCode(RfEvent{aok::build(0xA3, id, ch, static_cast<uint8_t>(code)), 3, false, gNowMs});
 }
 
 static constexpr auto Open = DeviceAction::Open;
@@ -208,7 +212,7 @@ static void testNewBoard() {
   cfg.shutters[0].relay.downPin = kNoPin;
   ShutterController noPin;
   CHECK(!Device::beginAll(Device::Context{&cfg, &store}));
-  noPin.begin(cfg, store);
+  noPin.begin();
   gLog = "";
   CHECK(!noPin.command(0, Open, 0, CommandSource::App));
   CHECK(logged("1: ignored open, a relay pin is not set") == 1);
@@ -660,15 +664,15 @@ static void testLearn() {
   const RemoteCodes r1 = x.cfg.shutters[1].rf;
   x.cmd(0, Open);
   x.run(1000);
-  x.c->startLearn(1, MotorCommand::Up, gNowMs);
+  x.r->startLearn(1, MotorCommand::Up, gNowMs);
   x.rf(0, r0.stop);
   x.rf(0, r0.stopRelease);
   x.run(5000);
   CHECK(x.off(0));
-  CHECK(x.c->learnStatus().active && x.cfg.shutters[1].rf.up == r1.up);
+  CHECK(x.r->learnStatus().active && x.cfg.shutters[1].rf.up == r1.up);
   x.rf(0, 0x77);
   x.rf(0, 0x78);
-  CHECK(!x.c->learnStatus().active && x.cfg.shutters[1].rf.up == 0x77);
+  CHECK(!x.r->learnStatus().active && x.cfg.shutters[1].rf.up == 0x77);
   CHECK(x.cfg.shutters[1].rf.remoteId == r0.remoteId);
 
   // Codes that contradict each other in the settings: STOP wins and moves nothing.
@@ -679,15 +683,15 @@ static void testLearn() {
 
   // Not saved: not used either.
   const int16_t before = x.cfg.shutters[0].rf.up;
-  x.c->startLearn(0, MotorCommand::Up, gNowMs);
+  x.r->startLearn(0, MotorCommand::Up, gNowMs);
   Preferences::failWrites() = true;
   x.rf(0, 0x66);
   x.rf(0, 0x67);
   Preferences::failWrites() = false;
-  CHECK(!x.c->learnStatus().active && x.cfg.shutters[0].rf.up == before);
+  CHECK(!x.r->learnStatus().active && x.cfg.shutters[0].rf.up == before);
 
   // Swapped UP and DOWN can still be corrected.
-  x.c->startLearn(0, MotorCommand::Up, gNowMs);
+  x.r->startLearn(0, MotorCommand::Up, gNowMs);
   x.rf(0, r0.down);
   x.rf(0, r0.downRelease);
   CHECK(x.cfg.shutters[0].rf.up == r0.down);

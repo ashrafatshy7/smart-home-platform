@@ -18,6 +18,7 @@
 #include "../net/MqttService.h"
 #include "../net/WebUi.h"
 #include "../net/WifiService.h"
+#include "../rf/RemoteControl.h"
 #include "../rf/RfReceiver.h"
 #include "../shutter/ShutterController.h"
 #include "../sync/SyncManager.h"
@@ -43,8 +44,14 @@ class App {
 
   AppConfig config_{};
   ConfigStore store_;
-  RfReceiver rx_;
+#if SC_SHUTTERS
   ShutterController shutters_;
+#endif
+#if SC_REMOTES
+  RfReceiver rx_;
+  RemoteControl remotes_;
+  uint32_t lastRfRevision_ = 0;
+#endif
   ButtonManager buttons_;
   DeviceIdentity identity_;
   ClientRegistry clients_;
@@ -63,7 +70,6 @@ class App {
   SyncManager sync_;
 
   bool hardwareOk_ = true;
-  uint32_t lastRfRevision_ = 0;
   bool wasOnline_ = false;
   uint32_t lastPassEndMs_ = 0;
 };

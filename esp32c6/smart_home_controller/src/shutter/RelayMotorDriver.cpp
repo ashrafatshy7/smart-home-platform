@@ -1,4 +1,5 @@
 #include "RelayMotorDriver.h"
+#if SC_SHUTTERS
 
 #include <Arduino.h>
 #include <driver/gpio.h>
@@ -162,3 +163,5 @@ void RelayMotorDriver::loop(uint32_t) {
 }
 
 }  // namespace sc
+
+#endif  // SC_SHUTTERS

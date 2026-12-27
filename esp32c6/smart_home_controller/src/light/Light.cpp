@@ -20,7 +20,7 @@ void Light::addDefaults(AppConfig& cfg) const { makeDefaultLight(cfg.lights[inde
 
 // gpio_set_level, not digitalWrite: see RelayMotorDriver::write().
 void Light::write(bool on) {
-  gpio_set_level(static_cast<gpio_num_t>(hw_.relayPin), on == hw_.relayActiveHigh ? 1 : 0);
+  gpio_set_level(static_cast<gpio_num_t>(hw_.relayPin), on ? 1 : 0);
 }
 
 bool Light::begin(const Context& ctx) {
@@ -32,16 +32,13 @@ bool Light::begin(const Context& ctx) {
     return false;
   }
   on_ = false;
-  const bool known = ctx.store->wiringKnown(index());
-  relayOk_ = known && c.relayPin != kNoPin;
-  if (relayOk_) {
+  const bool relayOk = c.relayPin != kNoPin;
+  if (relayOk) {
     // The "off" level first: the relay does not click when the pin becomes an output.
     write(false);
     pinMode(c.relayPin, OUTPUT);
     write(false);
-    SC_LOGI(kTag, "%u: \"%s\" relay GPIO %d (on %s)", number(), c.name, c.relayPin, c.relayActiveHigh ? "HIGH" : "LOW");
-  } else if (!known) {
-    SC_LOGE(kTag, "%u: blocked, the wiring is not confirmed (serial: wiring)", number());
+    SC_LOGI(kTag, "%u: \"%s\" relay GPIO %d", number(), c.name, c.relayPin);
   }
   if (c.buttonPin != kNoPin) {
     pinMode(c.buttonPin, INPUT_PULLUP);
@@ -49,7 +46,7 @@ bool Light::begin(const Context& ctx) {
     button_.reset(buttonPressed(), millis());
     if (button_.stable()) SC_LOGW(kTag, "GPIO %d reads pressed at startup (wiring?)", c.buttonPin);
   }
-  return relayOk_;
+  return relayOk;
 }
 
 void Light::loop(uint32_t nowMs) {
@@ -71,7 +68,6 @@ bool Light::command(DeviceAction action, float, CommandSource source) {
   const char* why = nullptr;
   if (!isSwitchAction(action)) why = "a light only knows on and off";
   else if (hw_.relayPin == kNoPin) why = "the relay pin is not set";
-  else if (!relayOk_) why = "the wiring is not confirmed (serial: wiring)";
   else if (halted_) why = "the controller is about to restart";
   if (why) {
     SC_LOGW(kTag, "%u: ignored %s (%s), %s", number(), toString(action), toString(source), why);

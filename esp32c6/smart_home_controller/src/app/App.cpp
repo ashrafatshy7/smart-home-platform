@@ -223,7 +223,6 @@ bool App::applyPatch(JsonVariantConst patch, String& errors, bool& restarting) {
     errors = "out of memory";
     return false;
   }
-  const DeviceMask wiringKnown = store_.wiringKnownMask();
   String warnings;
   restarting = false;
   if (!store_.applyPatch(config_, patch, errors, warnings)) {
@@ -231,7 +230,7 @@ bool App::applyPatch(JsonVariantConst patch, String& errors, bool& restarting) {
     return false;
   }
   if (warnings.length()) SC_LOGD(kTag, "Settings warnings:\n%s", warnings.c_str());
-  if (ConfigStore::restartNeeded(*before, config_) || store_.wiringKnownMask() != wiringKnown) {
+  if (ConfigStore::restartNeeded(*before, config_)) {
     restarting = true;
     System::scheduleRestart(kRestartDelayMs, "settings changed");
     return true;

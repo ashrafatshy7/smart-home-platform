@@ -16,7 +16,7 @@ const good = {
 
 describe('production settings', () => {
   it('accepts a complete setup', () =>
-    expect(loadConfig(good)).toMatchObject({ allowUnregisteredDevices: false, TRUST_PROXY: 1 }));
+    expect(loadConfig(good)).toMatchObject({ allowUnregisteredDevices: false, TRUST_PROXY: 1, DATABASE_POOL: 10 }));
 
   it.each([
     ['MQTT_URL', 'mqtt://mqtt.shutters.test:1883'],
@@ -27,6 +27,7 @@ describe('production settings', () => {
     ['JWT_SECRET', undefined],
     ['DATABASE_URL', ''],
     ['TRUST_PROXY', '0'],
+    ['DATABASE_POOL', '1'],
   ])('does not start with %s=%s', (key, value) => {
     expect(() => loadConfig({ ...good, [key]: value })).toThrow(key);
   });

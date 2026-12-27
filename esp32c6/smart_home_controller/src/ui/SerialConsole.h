@@ -48,7 +48,6 @@ class SerialConsole {
   void status();
   void rf();
   void pins();
-  void wiring(const char* arg);
   void printConfig();
   void pairing();
   void cloud(const char* token);

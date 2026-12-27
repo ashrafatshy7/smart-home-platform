@@ -68,7 +68,7 @@ void makeDefaultShutter(ShutterConfig& s, uint8_t index, const Relays& relays, c
     r.downRelease = f.downRelease;
   }
 
-  s.relay = RelayConfig{relays.up, relays.down, true, true, 500};
+  s.relay = RelayConfig{relays.up, relays.down, 500};
   s.buttons = buttons;
 }
 
@@ -79,7 +79,6 @@ void makeDefaultLight(LightConfig& l, uint8_t index, const Relay& relay, const B
   l.codeButton = button;
   snprintf(l.name, sizeof(l.name), "Light %u", static_cast<unsigned>(index + 1));
   l.relayPin = relay.pin;
-  l.relayActiveHigh = true;
   l.buttonPin = button.pin;
 }
 

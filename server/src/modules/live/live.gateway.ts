@@ -48,11 +48,13 @@ export class LiveGateway {
     ws.on('error', () => ws.terminate());
     ws.on('pong', () => this.silent.delete(ws));
     ws.once('message', async (data) => {
+      // It spoke in time. When many phones come back at once the answer may take longer:
+      // sending them away would only make them ask again.
+      clearTimeout(timer);
       try {
         const id = await verify(hello.parse(JSON.parse(data.toString())).token);
         if (ws.readyState !== ws.OPEN) return;
         // The connection does not outlive its token: the app comes back with a new one.
-        clearTimeout(timer);
         timer = setTimeout(() => this.end(ws), Math.max(0, id.expiresAt - Date.now()));
         this.add({ ws, userId: id.userId, sessionId: id.sessionId });
         ws.send(JSON.stringify({ type: 'ready' }));

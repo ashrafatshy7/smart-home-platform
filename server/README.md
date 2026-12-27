@@ -29,10 +29,11 @@ The code is the same in both environments and the data is completely separate. A
 - When you create the project, switch the Data API off. The tables are closed to it anyway (`migrations/003_private_tables.sql`), and a new table must be closed the same way; a test checks this.
 - `DATABASE_URL` is the *Session pooler* address (*Connect* in the dashboard, port 5432). The direct address only works over IPv6.
 - The server creates and updates its tables by itself when it starts. Do not change them in the dashboard; add a file to `migrations/`.
+- `DATABASE_POOL` (10 when it is not set) is the number of connections. The session pooler refuses more than the project's *Pool Size* (*Database Settings*); raise both together. Half of them at most handle what the controllers report, the others stay free for the phones.
 - Supabase's certificate is checked on every connection, with `certs/supabase-ca.crt`.
 - A free project is paused after a week without use. Production belongs on a paid plan, which also has daily backups.
 
-**The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/mqtt/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator.
+**The MQTT broker** must let this server make an account with its own permissions for every controller. That is what keeps the controllers of different people apart. `src/mqtt/brokerAdmin.ts` does it for Mosquitto 2 with the dynamic security plugin; `MQTT_USER` is the plugin's administrator. It also needs `max_queued_messages 20000`: when the server connects, the broker sends it two saved messages of every controller at once, and drops what does not fit.
 
 For development, `home-assistant/smarthome_mqtt` is such a broker as a local Home Assistant app (add-on). It runs beside Home Assistant's own Mosquitto, uses the certificate in `/ssl` and listens on port 8885. `MQTT_USER` is `admin`, `MQTT_PASSWORD` is the password on its Configuration page. When you change files there, raise `version` in `config.yaml`.
 

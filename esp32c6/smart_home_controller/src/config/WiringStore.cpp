@@ -15,7 +15,7 @@ constexpr const char* kKey = "wiring";
 
 struct Slot {
   Relays relays;  // a light uses `up` only, here and below
-  uint8_t upActiveHigh, downActiveHigh;
+  uint8_t upHigh, downHigh;  // not read any more; 1 = on is HIGH, for older firmware
   Buttons buttons;
 };
 
@@ -71,7 +71,7 @@ bool readAs(Preferences& prefs, R& r, uint8_t version) {
          r.version == version && r.checksum == checksumOf(r);
 }
 
-Record recordOf(const AppConfig& c, DeviceMask known) {
+Record recordOf(const AppConfig& c) {
   Record r;
   memset(&r, 0, sizeof(r));
   r.version = kVersion;
@@ -79,17 +79,16 @@ Record recordOf(const AppConfig& c, DeviceMask known) {
   r.ledPin = c.led.pin;
   r.rxPin = c.rf.rxPin;
   for (uint8_t i = 0; i < kMaxDevices; ++i) {
-    if (!(known >> i & 1)) continue;
     const ShutterConfig& s = c.shutters[i];
     const LightConfig& l = c.lights[i];
     if (s.present)
       r.devices[i] = {kShutter,
-                      {{s.relay.upPin, s.relay.downPin}, s.relay.upActiveHigh, s.relay.downActiveHigh, s.buttons},
+                      {{s.relay.upPin, s.relay.downPin}, 1, 1, s.buttons},
                       s.codeRelays,
                       s.codeButtons};
     else if (l.present)
       r.devices[i] = {kLight,
-                      {{l.relayPin, kNoPin}, l.relayActiveHigh, 0, {l.buttonPin, kNoPin, kNoPin}},
+                      {{l.relayPin, kNoPin}, 1, 0, {l.buttonPin, kNoPin, kNoPin}},
                       {l.codeRelay.pin, kNoPin},
                       {l.codeButton.pin, kNoPin, kNoPin}};
   }
@@ -153,7 +152,6 @@ DeviceMask WiringStore::load(AppConfig& cfg) {
     LightConfig& l = cfg.lights[i];
     const Entry& stored = r.devices[i];
     if (l.present && stored.known == kLight) {
-      l.relayActiveHigh = stored.wiring.upActiveHigh != 0;
       if (stored.codeButtons.up == l.codeButton.pin) l.buttonPin = stored.wiring.buttons.up;
       if (stored.codeRelays.up == l.codeRelay.pin) {
         l.relayPin = stored.wiring.relays.up;
@@ -161,8 +159,6 @@ DeviceMask WiringStore::load(AppConfig& cfg) {
       }
     }
     if (!s.present || stored.known != kShutter) continue;
-    s.relay.upActiveHigh = stored.wiring.upActiveHigh != 0;
-    s.relay.downActiveHigh = stored.wiring.downActiveHigh != 0;
     if (stored.codeButtons == s.codeButtons) s.buttons = stored.wiring.buttons;
     if (stored.codeRelays == s.codeRelays) {
       s.relay.upPin = stored.wiring.relays.up;
@@ -173,8 +169,8 @@ DeviceMask WiringStore::load(AppConfig& cfg) {
   return known;
 }
 
-bool WiringStore::save(const AppConfig& cfg, DeviceMask known) {
-  const Record r = recordOf(cfg, known);
+bool WiringStore::save(const AppConfig& cfg) {
+  const Record r = recordOf(cfg);
   Record old;
   if (read(old) && !memcmp(&old, &r, sizeof(r))) return true;
   Preferences prefs;
@@ -183,8 +179,8 @@ bool WiringStore::save(const AppConfig& cfg, DeviceMask known) {
     ok = prefs.putBytes(kKey, &r, sizeof(r)) == sizeof(r);
     prefs.end();
   }
-  if (ok) SC_LOGI(kTag, "Pins and relay polarity saved separately");
-  else SC_LOGE(kTag, "Saving the second copy of the pins and relay polarity failed");
+  if (ok) SC_LOGI(kTag, "Pins saved separately");
+  else SC_LOGE(kTag, "Saving the second copy of the pins failed");
   return ok;
 }
 
@@ -201,7 +197,6 @@ void WiringStore::copy(const AppConfig& from, AppConfig& to, DeviceMask devices,
     to.shutters[i].relay.deadTimeMs = dead;
     to.shutters[i].buttons = from.shutters[i].buttons;
     to.lights[i].relayPin = from.lights[i].relayPin;
-    to.lights[i].relayActiveHigh = from.lights[i].relayActiveHigh;
     to.lights[i].buttonPin = from.lights[i].buttonPin;
   }
 }

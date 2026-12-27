@@ -198,7 +198,7 @@ describe('live connection', () => {
     expect(h.status).toEqual(['connecting', 'online']);
     jest.advanceTimersByTime(75_000);
     expect(h.status.slice(2)).toEqual(['offline']);
-    jest.advanceTimersByTime(1000);
+    jest.advanceTimersByTime(1500); // 1 s, up to half longer
     await flush();
     await h.ready();
     expect(h.status.slice(3)).toEqual(['online']);

@@ -17,8 +17,6 @@ constexpr Entity kShutter[] = {
   {Kind::Number, "travel_up",         "travel time up",          "travel_up_s",          1,       600,    0.1f, "s",  nullptr,                "mdi:timer-arrow-up-outline",     false, false},
   {Kind::Number, "travel_down",       "travel time down",        "travel_down_s",        1,       600,    0.1f, "s",  nullptr,                "mdi:timer-arrow-down-outline",   false, false},
   {Kind::Number, "end_overrun",       "end overrun",             "end_overrun_s",        0,       60,     0.1f, "s",  nullptr,                "mdi:timer-plus-outline",         false, false},
-  {Kind::Switch, "relay_up_active_high", "up relay switches on HIGH", "relay.up_active_high", 0,  0,      0,    "",   nullptr,                "mdi:electric-switch",            false, false},
-  {Kind::Switch, "relay_down_active_high", "down relay switches on HIGH", "relay.down_active_high", 0, 0, 0,  "",   nullptr,                "mdi:electric-switch",            false, false},
   {Kind::Number, "relay_dead_time",   "reverse delay",           "relay.dead_time_ms",   0,       10000,  50,   "ms", nullptr,                "mdi:timer-pause-outline",        false, false},
   {Kind::Switch, "remote_listen",     "follow remote",           "remote.listen",        0,       0,      0,    "",   nullptr,                "mdi:remote",                     false, false},
   {Kind::Button, "learn_up",          "learn remote up",         "learn %u up",          0,       0,      0,    "",   nullptr,                "mdi:arrow-up-bold-box-outline",  false, false},
@@ -42,7 +40,6 @@ constexpr Entity kShutter[] = {
 };
 
 constexpr Entity kLight[] = {
-  {Kind::Switch, "relay_active_high", "relay switches on HIGH",  "relay.active_high",    0,       0,      0,    "",   nullptr,                "mdi:electric-switch",            false, false},
   {Kind::Number, "relay_pin",         "relay GPIO",              "relay.pin",            kPinMin, kPinMax, 1,   "",   nullptr,                "mdi:pin",                        true,  false},
   {Kind::Number, "button_pin",        "button GPIO",             "button",               kPinMin, kPinMax, 1,   "",   nullptr,                "mdi:pin",                        true,  false},
 };
@@ -77,11 +74,13 @@ constexpr Entity kDevice[] = {
 // clang-format on
 
 // Removed in 1.2: the RF transmitter (RF-bridge motor driver) and the second receiver.
-// Removed in 1.2.3: one on-level for both relays (now one per relay).
+// Removed in 1.2.3 and 3.5: the on-level of the relays (HIGH is always on).
 constexpr Retired kRetired[] = {
-    {"select", "driver", true},          {"number", "rf_tx_pin", false},     {"number", "rf_rx_pin_1", false},
-    {"number", "rf_rx_pin_2", false},    {"number", "rf_tx_repeats", false}, {"number", "rf_release_delay", false},
-    {"number", "rf_tx_mute", false},     {"switch", "relay_active_high", true},
+    {"select", "driver", 's'},          {"number", "rf_tx_pin", 0},     {"number", "rf_rx_pin_1", 0},
+    {"number", "rf_rx_pin_2", 0},    {"number", "rf_tx_repeats", 0}, {"number", "rf_release_delay", 0},
+    {"number", "rf_tx_mute", 0},     {"switch", "relay_active_high", 's'},
+    {"switch", "relay_active_high", 'l'},
+    {"switch", "relay_up_active_high", 's'}, {"switch", "relay_down_active_high", 's'},
 };
 
 }  // namespace

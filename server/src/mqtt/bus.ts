@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import type { Config } from '../config/config.js';
 import { channelNumber, MAX_CHANNELS } from '../shared/schemas.js';
+import { ReportQueue } from './reportQueue.js';
 import { baseTopic, type Kind, parseTopic, setTopic } from './topics.js';
 
 // Enough for a state with MAX_CHANNELS names of 48 characters, in any language.
@@ -24,11 +25,12 @@ export type Action = { action: 'open' | 'close' | 'stop' | 'on' | 'off' } | { ac
 
 export class Bus {
   private client!: MqttClient;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue?: ReportQueue;
 
   constructor(private readonly c: Config) {}
 
   async start(onReport: (r: Report) => Promise<void>) {
+    const queue = (this.queue = new ReportQueue(Math.floor(this.c.DATABASE_POOL / 2), onReport));
     this.client = await mqtt.connectAsync(this.c.MQTT_URL, {
       username: this.c.mqttApi.user,
       password: this.c.mqttApi.password,
@@ -40,16 +42,14 @@ export class Bus {
     this.client.on('error', (e) => console.error('mqtt:', e.message));
     this.client.on('message', (topic, payload) => {
       const report = parseReport(topic, payload);
-      if (!report) return;
-      // One after the other: two reports of a device are never handled in the wrong order.
-      this.queue = this.queue.then(() => onReport(report)).catch((e: Error) => console.error('mqtt message:', e.message));
+      if (report) queue.add(report);
     });
     await this.client.subscribeAsync(['devices/+/state', 'devices/+/status'], { qos: 1 });
   }
 
   async stop() {
     await this.client?.endAsync();
-    await this.queue;
+    await this.queue?.drained();
   }
 
   get connected() {

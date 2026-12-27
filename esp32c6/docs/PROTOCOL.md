@@ -216,7 +216,7 @@ Settings allow-list (`get_settings` / `set_settings`): `device.name`,
 `shutters[i].{name, travel_up_s, travel_down_s, end_overrun_s}` (travel 1–600 s),
 `lights[i].name` (3.5). Both lists are by number: place 0 is number 1, and a number that is
 not of that kind is an empty object.
-GPIO pins, relay polarity, RF settings and passwords are not reachable from the app.
+GPIO pins, RF settings and passwords are not reachable from the app.
 
 ### Events (device → app)
 

@@ -94,11 +94,10 @@ struct Buttons {
 inline bool operator==(const Relays& a, const Relays& b) { return a.up == b.up && a.down == b.down; }
 inline bool operator==(const Buttons& a, const Buttons& b) { return a.up == b.up && a.stop == b.stop && a.down == b.down; }
 
+// HIGH switches a relay on, LOW off: every relay module must be high-level triggered.
 struct RelayConfig {
   int8_t upPin;
   int8_t downPin;
-  bool upActiveHigh;    // true: HIGH switches the up relay on (high-level trigger module)
-  bool downActiveHigh;  // the same for the down relay (modules of both kinds can be mixed)
   uint16_t deadTimeMs;  // both relays off for at least this long before reversing
 };
 
@@ -129,7 +128,6 @@ struct LightConfig {
   Button codeButton;  // the same, unless they were changed in the settings afterwards.
   char name[32];
   int8_t relayPin;
-  bool relayActiveHigh;  // true: HIGH switches the relay on (high-level trigger module)
   int8_t buttonPin;
 };
 

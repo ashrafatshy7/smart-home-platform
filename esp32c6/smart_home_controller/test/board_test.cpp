@@ -99,7 +99,7 @@ static void construct() {
   }
 }
 
-// The board as wired: relay UP of shutter 1 is low-level triggered, the others high.
+// HIGH switches every relay on.
 struct Board {
   AppConfig cfg;
   ConfigStore store;
@@ -117,9 +117,8 @@ struct Board {
     ConfigStore s;
     AppConfig c;
     s.load(c);
-    c.shutters[0].relay.upActiveHigh = false;
     for (ShutterConfig& sh : c.shutters) sh.travelUpMs = sh.travelDownMs = 10000;
-    s.confirmWiring(c);
+    s.save(c);
   }
   void boot() {
     gTimers.clear();
@@ -134,7 +133,7 @@ struct Board {
   }
   Board() { boot(); }
 
-  bool up(int i) const { return (gPin[cfg.shutters[i].relay.upPin] == HIGH) == (i != 0); }
+  bool up(int i) const { return gPin[cfg.shutters[i].relay.upPin] == HIGH; }
   bool down(int i) const { return gPin[cfg.shutters[i].relay.downPin] == HIGH; }
   bool off(int i) const { return !up(i) && !down(i); }
   void press(int pin, bool on = true) { gPin[pin] = on ? LOW : HIGH; }
@@ -190,25 +189,21 @@ static int logged(const char* text) {
   return n;
 }
 
-static void testUnknownWiring() {
-  printf("Unknown wiring: no relay pin is touched\n");
+static void testNewBoard() {
+  printf("A new board: works at once, HIGH is on\n");
   Preferences::store().clear();
-  for (int& p : gPin) p = 7;
-  construct();
+  for (int& p : gPin) p = HIGH;  // buttons released, and every relay on
+  Board x;
+  CHECK(x.ok && x.off(0) && x.off(1));
+  for (int i = 0; i < 2; ++i) CHECK(gPin[x.cfg.shutters[i].relay.upPin] == LOW && gPin[x.cfg.shutters[i].relay.downPin] == LOW);
+  CHECK(x.cmd(0, Open));
+  x.run(100);
+  CHECK(gPin[k1.relays.up] == HIGH && gPin[k1.relays.down] == LOW);
+
+  // A relay pin that is not set.
+  Board::flashNew();
   AppConfig cfg;
   ConfigStore store;
-  store.load(cfg);
-  ShutterController c;
-  CHECK(!Device::beginAll(Device::Context{&cfg, &store}));
-  c.begin(cfg, store);
-  gLog = "";
-  CHECK(!c.command(0, Open, 0, CommandSource::App));
-  CHECK(logged("1: ignored open, the wiring is not confirmed") == 1);
-  for (int i = 0; i < 10; ++i) { gNowMs += 500; c.loop(gNowMs); Device::loopAll(gNowMs); }
-  for (int i = 0; i < 2; ++i) CHECK(gPin[cfg.shutters[i].relay.upPin] == 7 && gPin[cfg.shutters[i].relay.downPin] == 7);
-
-  // Another reason has its own message: a relay pin that is not set.
-  Board::flashNew();
   store.load(cfg);
   cfg.shutters[0].relay.downPin = kNoPin;
   ShutterController noPin;
@@ -216,11 +211,11 @@ static void testUnknownWiring() {
   noPin.begin(cfg, store);
   gLog = "";
   CHECK(!noPin.command(0, Open, 0, CommandSource::App));
-  CHECK(logged("1: ignored open, a relay pin is not set") == 1 && logged("not confirmed") == 0);
+  CHECK(logged("1: ignored open, a relay pin is not set") == 1);
 }
 
 static void testFactoryReset() {
-  printf("Factory reset: polarity kept, both relays off, position unknown\n");
+  printf("Factory reset: both relays off, position unknown\n");
   Board::flashNew();
   Board x;
   setKnown(x, 30);
@@ -228,7 +223,6 @@ static void testFactoryReset() {
   Device::eraseAllSaved();
   x.store.erase();
   x.boot();
-  CHECK(!x.cfg.shutters[0].relay.upActiveHigh);
   CHECK(x.off(0) && x.off(1) && !x.known(0));
   CHECK(x.cmd(0, Close));
   x.run(100);
@@ -239,14 +233,14 @@ static void testLevelBeforeOutput() {
   printf("Start: the off level is set before the pin becomes an output\n");
   Board::flashNew();
   for (bool& r : gPinReady) r = false;
-  gPin[0] = LOW;  // would switch relay UP of shutter 1 on
+  gPin[0] = HIGH;  // would switch relay UP of shutter 1 on
   AppConfig cfg;
   ConfigStore store;
   store.load(cfg);
   RelayMotorDriver d;
   d.configure(cfg.shutters[0].relay, 1000, "t");
   // begin() writes the level through the GPIO driver, whatever pinMode did before.
-  CHECK(d.begin() && gPin[0] == HIGH && gPin[1] == LOW);
+  CHECK(d.begin() && gPin[0] == LOW && gPin[1] == LOW);
 }
 
 static void testLongIdle() {
@@ -834,29 +828,17 @@ static void testLight() {
 static StopGesture::Event hold(Board& x, std::vector<int> pins, uint32_t ms);
 
 static void testLightPins() {
-  printf("A light: low-level relay, unknown wiring, pins of the Pairing line\n");
+  printf("Lights on a new board, and pins of the Pairing line\n");
   using Ev = StopGesture::Event;
   gSketch = {light(1, 6, 7), light(2, 15)};  // a board with lights only
   gPairingLines = {{7}};
   Preferences::store().clear();
   for (int& p : gPin) p = HIGH;
-  gPin[6] = gPin[15] = 7;
   Board x;
   Light* l = Light::at(0);
-  CHECK(!x.ok && !l->command(DeviceAction::On, 0, CommandSource::App) && logged("1: ignored on (app), the wiring is not confirmed") == 1);
-  x.press(7);
-  x.run(100);
-  x.press(7, false);
-  x.run(100);
-  CHECK(!l->on() && gPin[6] == 7 && gPin[15] == 7);  // the pins are not touched
-  x.cfg.lights[0].relayActiveHigh = false;
-  CHECK(x.store.confirmWiring(x.cfg));
-  for (bool& r : gPinReady) r = false;
-  x.boot();
-  l = Light::at(0);
-  CHECK(x.ok && x.pairingOk && gPin[6] == HIGH && gPin[15] == LOW);  // both off
-  CHECK(l->command(DeviceAction::On, 0, CommandSource::App) && gPin[6] == LOW && gPin[15] == LOW);
-  CHECK(l->command(DeviceAction::Off, 0, CommandSource::App) && gPin[6] == HIGH);
+  CHECK(x.ok && x.pairingOk && gPin[6] == LOW && gPin[15] == LOW);  // both off
+  CHECK(l->command(DeviceAction::On, 0, CommandSource::App) && gPin[6] == HIGH && gPin[15] == LOW);
+  CHECK(l->command(DeviceAction::Off, 0, CommandSource::App) && gPin[6] == LOW);
   CHECK(!x.c->command(kAllShutters, Open, 0, CommandSource::App));  // there are none
 
   // Its button starts the Wi-Fi setup, and still switches it once.
@@ -896,10 +878,6 @@ static void testNewPinsBeforeRestart() {
   CHECK(!l.on() && gPin[6] == LOW && gPin[k2.relays.up] == LOW);
   x.press(7, false);
   x.run(100);
-  // The same for the polarity: "off" must switch it off.
-  CHECK(l.command(DeviceAction::On, 0, CommandSource::App));
-  c.relayActiveHigh = false;
-  CHECK(l.command(DeviceAction::Off, 0, CommandSource::App) && gPin[6] == LOW);
   ChannelState s;
   l.state(s);
   CHECK(!strcmp(s.name, "Lamp"));
@@ -1062,14 +1040,13 @@ static void testPairingLine() {
     CHECK(x.up(0) && x.up(1));
     CHECK(hold(x, {19}, 11000) == Ev::None && x.off(0));
   }
-  {  // A relay whose wiring is not confirmed yet: its pin is left alone as well.
+  {  // The relay of a shutter that was just added: it stays a relay.
     gPairingLines = {{6}};
     gSketch = {k1, k2, k3};
     Preferences::store().clear();
-    for (int p : {0, 1, 6, 7, 10, 11}) gPin[p] = 7;
-    gPinReady[6] = false;
+    gLog = "";
     Board x;
-    CHECK(!x.pairingOk && !gPinReady[6]);
+    CHECK(x.ok && !x.pairingOk && logged("GPIO 6 switches a relay") == 1 && gPin[6] == LOW);
     gSketch = {k1, k2};
   }
   {  // Two lines: the first counts.
@@ -1273,20 +1250,19 @@ static void testWithoutStop() {
     x.run(100);
     CHECK(x.up(1));
   }
-  {  // Its wiring is not confirmed yet: the pair still moves nobody else, and still pairs.
+  {  // With new relay pins in the sketch: the pair moves nobody, and still pairs.
     Board::flashNew();
     Board x;
     gSketch = {k1, Line{2, {6, 7}, two.buttons}};
-    gPin[6] = gPin[7] = 7;
     x.boot();
-    CHECK(!x.ok && x.pairingOk);
+    CHECK(x.ok && x.pairingOk);
     x.cfg.buttons.longPressAll = true;
     x.b->setTiming(x.cfg.buttons);
     setKnown(x, 50, 50);
     x.press(UP);
     x.run(300);
     CHECK(hold(x, {UP, DOWN}, 6000) == Ev::StartSmartConfig);
-    CHECK(x.off(0) && x.pos(0) == 50.0f && gPin[6] == 7 && gPin[7] == 7);
+    CHECK(x.off(0) && x.pos(0) == 50.0f && x.off(1) && gPin[6] == LOW && gPin[7] == LOW);
     gSketch = {k1, two};
   }
   {  // Held (or shorted) from the start: ignored until it was released.
@@ -1334,29 +1310,18 @@ static void testWithoutStop() {
 }
 
 static void testChangedPins() {
-  printf("New relay pins in the sketch: only that shutter waits for the confirmation\n");
+  printf("New relay pins in the sketch: used at once, the old ones are left alone\n");
   gSketch = {k1, k2};
   Board::flashNew();
   Board x;
-  setKnown(x, 50, 50);
   Line moved = k2;
   moved.relays = {6, 7};
   gSketch = {k1, moved};
-  gPin[6] = gPin[7] = 7;
   gPin[10] = gPin[11] = 7;
   x.boot();
-  CHECK(!x.ok && !x.cmd(1, Open) && x.cmd(0, Open));
-  x.c->command(kAllShutters, Close, 0, CommandSource::App);
-  x.press(23);
-  x.run(2000);
-  x.press(23, false);
-  CHECK(x.down(0));
-  for (int p : {6, 7, 10, 11}) CHECK(gPin[p] == 7);  // neither the new nor the old ones
-  CHECK(x.store.confirmWiring(x.cfg));
-  x.boot();
-  CHECK(x.ok && x.cmd(1, Open));
+  CHECK(x.ok && x.off(1) && x.cmd(1, Open));
   x.run(100);
-  CHECK(gPin[6] == HIGH && gPin[7] == LOW && gPin[10] == 7);
+  CHECK(gPin[6] == HIGH && gPin[7] == LOW && gPin[10] == 7 && gPin[11] == 7);
 
   // A pin that is taken: that shutter is left out, and says so.
   Line wrong = k3;
@@ -1446,7 +1411,7 @@ int main() {
   testPairingLine();
   testWithoutStop();
   testChangedPins();
-  testUnknownWiring();
+  testNewBoard();
   testFactoryReset();
   testLevelBeforeOutput();
   testLongIdle();

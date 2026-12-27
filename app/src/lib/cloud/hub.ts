@@ -2,7 +2,7 @@
 // devices and rooms, then follows every change over one WebSocket (also changes
 // made on another phone or at the wall buttons). Reconnects with backoff and
 // reads everything again after each reconnection, so nothing is missed.
-import { backoffMs } from '../net/backoff';
+import { spreadBackoffMs } from '../net/backoff';
 import { type CloudClient, CloudError } from './client';
 import { type CloudDevice, type CloudRoom, type CloudUpdate, parseUpdate } from './types';
 
@@ -113,7 +113,7 @@ export class CloudHub {
     if (run !== this.run) return;
     this.disconnect();
     this.setStatus('offline');
-    this.timer = setTimeout(() => void this.connect(run), backoffMs(this.attempt++));
+    this.timer = setTimeout(() => void this.connect(run), spreadBackoffMs(this.attempt++));
   }
 
   private async connect(run: number) {

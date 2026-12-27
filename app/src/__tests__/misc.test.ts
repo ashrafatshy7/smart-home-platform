@@ -1,5 +1,5 @@
 import { hostsToProbe, intToIp, ipToInt } from '../lib/discovery/subnet';
-import { backoffMs } from '../lib/net/backoff';
+import { backoffMs, spreadBackoffMs } from '../lib/net/backoff';
 import { cleanName, utf8Length } from '../lib/text';
 
 describe('subnet', () => {
@@ -46,5 +46,11 @@ describe('reconnect backoff', () => {
   it('doubles up to 30 s', () => {
     expect([0, 1, 2, 3, 4, 5, 6, 20].map(backoffMs)).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
     expect(backoffMs(-1)).toBe(1000);
+  });
+  it('spreads the phones by half to each side', () => {
+    const random = jest.spyOn(Math, 'random');
+    const at = (r: number) => (random.mockReturnValue(r), spreadBackoffMs(2));
+    expect([at(0), at(0.5), at(0.999999)]).toEqual([2000, 4000, 6000]);
+    random.mockRestore();
   });
 });

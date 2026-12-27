@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "../../Features.h"
+
 namespace sc {
 
 // Devices of one board (see device/Device.h): as many as the ESP32-C6 has usable GPIOs, so

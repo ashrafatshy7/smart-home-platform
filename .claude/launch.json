@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "app", "run", "start", "--", "--port", "8081"],
       "port": 8081
+    },
+    {
+      "name": "configurator",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "configurator", "start"],
+      "port": 4400
     }
   ]
 }

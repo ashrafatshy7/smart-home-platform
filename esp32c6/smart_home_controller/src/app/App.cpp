@@ -1,6 +1,9 @@
 #include "App.h"
 
 #include <Arduino.h>
+#if !SC_SHUTTERS
+#include <Preferences.h>
+#endif
 #if ARDUINO_USB_CDC_ON_BOOT
 #include <hal/usb_serial_jtag_ll.h>
 #endif
@@ -42,7 +45,15 @@ void App::setup() {
   NvsMigration::run();
   store_.load(config_);
   hardwareOk_ &= Device::beginAll(Device::Context{&config_, &store_});
-  shutters_.begin(config_, store_);
+#if SC_SHUTTERS
+  shutters_.begin();
+#else
+  // Positions saved by an earlier firmware of this board: wrong when it gets them back.
+  if (Preferences old; old.begin("sc_pos", true)) {
+    old.end();
+    if (old.begin("sc_pos", false)) old.clear();
+  }
+#endif
 
 #if ARDUINO_USB_CDC_ON_BOOT
   // The log must never hold up the relays and the buttons: with a computer that is
@@ -78,8 +89,15 @@ void App::setup() {
   led_.setMode(LedMode::Boot, millis());
 
   // Buttons and the receiver before the network: local control works whatever it does.
-  hardwareOk_ &= rx_.begin(config_.rf, &shutters_);
+#if SC_REMOTES
+  remotes_.begin(config_, store_, shutters_);
+  hardwareOk_ &= rx_.begin(config_.rf, &remotes_);
+#endif
+#if SC_SHUTTERS
   hardwareOk_ &= buttons_.begin(config_, shutters_);
+#else
+  hardwareOk_ &= buttons_.begin(config_);
+#endif
 
   WifiService::startRadio(config_.device.hostname);  // MAC + true random numbers for the identity
   if (!identity_.begin()) SC_LOGE(kTag, "Device identity could not be loaded or created");
@@ -104,24 +122,52 @@ void App::setup() {
                                     config_.mqtt.keepaliveS});
   }
   sync_.addLink(mqtt_, config_.mqtt.baseTopic);
-  ha_.begin(config_, store_, mqtt_, shutters_, wifi_, rx_, [this](JsonVariantConst p) {
+  ha_.begin(config_, store_, mqtt_, wifi_, [this](JsonVariantConst p) {
     String errors;
     bool restarting = false;
     if (!applyPatch(p, errors, restarting)) ha_.settingsRejected();
   });
+#if SC_REMOTES
+  ha_.setRemotes(remotes_, rx_);
+#endif
   ha_.setDuplicateCheck([this](const char* id, uint32_t now) { return sync_.duplicate(id, now); });
 #endif
-  api_.begin(LocalApi::Context{&config_, &store_, &shutters_, &wifi_, homeAssistant(), &identity_, &clients_, &led_,
-                               &sync_, &cloud_,
-                               [this](JsonVariantConst p, String& errors, bool& restarting) {
-                                 return applyPatch(p, errors, restarting);
-                               }},
-             server_);
-  console_.begin(Serial, SerialConsole::Context{&config_, &store_, &shutters_, &rx_, &wifi_, homeAssistant(),
-                                                &identity_, &clients_, &sync_, &cloud_,
-                                                [this](JsonVariantConst p, String& errors, bool& restarting) {
-                                                  return applyPatch(p, errors, restarting);
-                                                }});
+  auto patch = [this](JsonVariantConst p, String& errors, bool& restarting) {
+    return applyPatch(p, errors, restarting);
+  };
+  LocalApi::Context api{};
+  api.cfg = &config_;
+  api.store = &store_;
+#if SC_SHUTTERS
+  api.shutters = &shutters_;
+#endif
+  api.wifi = &wifi_;
+  api.mqtt = homeAssistant();
+  api.identity = &identity_;
+  api.clients = &clients_;
+  api.led = &led_;
+  api.sync = &sync_;
+  api.cloud = &cloud_;
+  api.applyPatch = patch;
+  api_.begin(api, server_);
+  SerialConsole::Context console{};
+  console.cfg = &config_;
+  console.store = &store_;
+#if SC_SHUTTERS
+  console.shutters = &shutters_;
+#endif
+#if SC_REMOTES
+  console.remotes = &remotes_;
+  console.rx = &rx_;
+#endif
+  console.wifi = &wifi_;
+  console.mqtt = homeAssistant();
+  console.identity = &identity_;
+  console.clients = &clients_;
+  console.sync = &sync_;
+  console.cloud = &cloud_;
+  console.applyPatch = patch;
+  console_.begin(Serial, console);
 
   SC_LOGI(kTag, "Device %s, %u paired app(s)", identity_.deviceId(), clients_.count());
   if (!hardwareOk_) SC_LOGE(kTag, "Some hardware could not be started: check the settings");
@@ -131,9 +177,13 @@ void App::setup() {
 void App::loop() {
   const uint32_t now = millis();
 
+#if SC_REMOTES
   rx_.loop();
+#endif
   buttons_.loop(now, wifi_.fsm().canCancel());
-  shutters_.loop(now);
+#if SC_REMOTES
+  remotes_.loop(now);
+#endif
   Device::loopAll(now);
   handleGesture();
   bridge_.poll();  // HTTP / WebSocket requests, answered here (single-task state)
@@ -195,10 +245,12 @@ void App::handleGesture() {
 }
 
 void App::updateLed(uint32_t nowMs) {
+#if SC_REMOTES
   if (rx_.revision() != lastRfRevision_) {
     lastRfRevision_ = rx_.revision();
     led_.flash(0, 255, 255, 150);
   }
+#endif
   const ProvisioningFsm& fsm = wifi_.fsm();
   LedMode mode;
   if (buttons_.gestureReady()) mode = LedMode::SmartConfigReady;
@@ -238,7 +290,9 @@ bool App::applyPatch(JsonVariantConst patch, String& errors, bool& restarting) {
   Log::setLevel(static_cast<LogLevel>(config_.device.logLevel));
   led_.setBrightness(config_.led.brightness);
   buttons_.setTiming(config_.buttons);
+#if SC_SHUTTERS
   shutters_.applyTiming();
+#endif
   wifi_.applySettings();
   SC_LOGI(kTag, "Settings applied");
   return true;

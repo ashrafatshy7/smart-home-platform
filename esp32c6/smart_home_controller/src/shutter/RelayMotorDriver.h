@@ -9,6 +9,9 @@
 //  * Restart: a software reset does not reset the pins, so a shutdown handler
 //    switches every relay off first.
 
+#include "../core/Types.h"
+#if SC_SHUTTERS
+
 #include <esp_timer.h>
 
 #include <atomic>
@@ -59,3 +62,5 @@ class RelayMotorDriver : public MotorDriver {
 };
 
 }  // namespace sc
+
+#endif  // SC_SHUTTERS

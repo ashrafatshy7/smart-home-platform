@@ -19,6 +19,7 @@
 #include "../light/Light.h"
 #include "../net/MqttService.h"
 #include "../net/WifiService.h"
+#include "../rf/RemoteControl.h"
 #include "../rf/RfReceiver.h"
 #include "../shutter/ShutterController.h"
 
@@ -48,17 +49,26 @@ void SerialConsole::loop() {
 
 void SerialConsole::help() {
   io_->print(
+#if SC_SHUTTERS
       "Commands (n = number of the device; for shutters also 'all'):\n"
       "  open <n> | close <n> | stop <n>   move a shutter\n"
-      "  on <n> | off <n>                  switch a light\n"
       "  pos <n> <0-100>                   go to a position\n"
       "  calibrate <n> <0-100>             set the estimated position\n"
+#else
+      "Commands (n = number of the device):\n"
+#endif
+#if SC_LIGHTS
+      "  on <n> | off <n>                  switch a light\n"
+#endif
+#if SC_REMOTES
       "  learn <n> <up|stop|down>          learn a remote button; 'learn cancel'\n"
-      "  status | rf | log                 show state, the receiver and its codes, recent log\n"
-      "  pins                              relay / button / receiver pins: set level vs. real level\n"
+      "  rf                                show the receiver and its codes\n"
+#endif
+      "  status | log                      show state, recent log\n"
+      "  pins                              the pins: set level vs. real level\n"
       "  config                            print the configuration (JSON)\n"
       "  set <json>                        merge JSON into the configuration\n"
-      "                                    e.g. set {\"shutters\":[{\"travel_up_s\":24.5}]}\n"
+      "                                    e.g. set {\"led\":{\"brightness\":20}}\n"
       "  wifi <ssid> [password]            set the Wi-Fi network\n"
 #if SC_HOME_ASSISTANT
       "  mqtt <host> [port] [user] [pass]  set the Home Assistant broker\n"
@@ -74,6 +84,7 @@ void SerialConsole::help() {
       "  restart | factory-reset\n");
 }
 
+#if SC_SHUTTERS
 bool SerialConsole::parseShutter(const char* arg, uint8_t& index) {
   if (!arg) return false;
   if (!strcasecmp(arg, "all")) {
@@ -89,6 +100,7 @@ bool SerialConsole::parseShutter(const char* arg, uint8_t& index) {
   index = static_cast<uint8_t>(n - 1);
   return true;
 }
+#endif
 
 void SerialConsole::status() {
   io_->printf("%s %s, uptime %lu s, free heap %lu\n", kFirmwareName, kFirmwareVersion,
@@ -107,19 +119,25 @@ void SerialConsole::status() {
                 ctx_.cloud->mqtt().stateName(), toString(ctx_.sync->cloudSync()),
                 static_cast<unsigned long long>(ctx_.sync->revision()));
   for (const Device* d = Device::first(); d; d = d->next()) {  // in the order of the sketch
+#if SC_LIGHTS
     if (const Light* light = Light::at(d->index())) {
       io_->printf("  %u %-20s %s\n", d->number(), light->config().name, light->on() ? "on" : "off");
       continue;
     }
+#endif
+#if SC_SHUTTERS
     const Shutter* shutter = Shutter::at(d->index());
     const ShutterModel& s = shutter->model();
     char pos[16] = "unknown";
     if (s.positionKnown()) snprintf(pos, sizeof(pos), "%.1f %%", s.position());
     io_->printf("  %u %-20s %-8s %7s  (up %.1f s, down %.1f s)\n", d->number(), shutter->config().name, s.stateName(), pos,
                 shutter->config().travelUpMs / 1000.0f, shutter->config().travelDownMs / 1000.0f);
+#endif
   }
-  const ShutterController::LearnStatus& l = ctx_.shutters->learnStatus();
+#if SC_REMOTES
+  const RemoteControl::LearnStatus& l = ctx_.remotes->learnStatus();
   if (l.message[0]) io_->printf("Learn: %s\n", l.message);
+#endif
 }
 
 // What the firmware sets on every pin next to what the pin really reads, to tell a
@@ -140,12 +158,15 @@ void SerialConsole::pins() {
                 digitalRead(pin) == LOW ? "pressed" : "released");
   };
   for (const Device* d = Device::first(); d; d = d->next()) {
+#if SC_LIGHTS
     if (const Light* light = Light::at(d->index())) {
       const LightConfig& l = light->config();
       relay(l.name, "", l.relayPin, light->on());
       button(l.name, "", l.buttonPin);
       continue;
     }
+#endif
+#if SC_SHUTTERS
     const Shutter* shutter = Shutter::at(d->index());
     const ShutterConfig& s = shutter->config();
     const Direction on = shutter->relays().activeDirection();
@@ -154,6 +175,7 @@ void SerialConsole::pins() {
     button(s.name, "up", s.buttons.up);
     button(s.name, "stop", s.buttons.stop);
     button(s.name, "down", s.buttons.down);
+#endif
   }
   if (const Pairing* p = Pairing::inUse()) {
     for (int8_t pin : {p->button(), p->second()}) {
@@ -162,10 +184,13 @@ void SerialConsole::pins() {
                   digitalRead(pin) == LOW ? "pressed" : "released");
     }
   }
+#if SC_REMOTES
   if (ctx_.cfg->rf.rxPin != kNoPin)
     io_->printf("  RF receiver DATA      GPIO %2d  reads %s\n", ctx_.cfg->rf.rxPin, level(ctx_.cfg->rf.rxPin));
+#endif
 }
 
+#if SC_REMOTES
 void SerialConsole::rf() {
   if (!ctx_.rx->enabled()) {
     io_->println("Receiver: not configured (rf.rx_pin)");
@@ -185,11 +210,12 @@ void SerialConsole::rf() {
     MotorCommand button;
     bool release;
     io_->printf("  %5lus ago  %s", static_cast<unsigned long>((now - e.atMs) / 1000), hex);
-    if (ctx_.shutters->identify(e.code, shutter, button, release))
+    if (ctx_.remotes->identify(e.code, shutter, button, release))
       io_->printf("  %s %s%s", ctx_.cfg->shutters[shutter].name, toString(button), release ? " (release)" : "");
     io_->println();
   }
 }
+#endif
 
 // The setup code is printed only on request, straight to the console and never
 // to the log buffer.
@@ -278,18 +304,25 @@ void SerialConsole::execute(char* line) {
   auto next = [&rest]() { return strtok_r(nullptr, " ", &rest); };
 
   DeviceAction action;
+#if SC_SHUTTERS
   uint8_t index;
+#endif
   if (!strcasecmp(cmd, "help") || !strcmp(cmd, "?")) {
     help();
+#if SC_SHUTTERS
   } else if ((!strcasecmp(cmd, "open") || !strcasecmp(cmd, "close") || !strcasecmp(cmd, "stop")) &&
              parseAction(cmd, action)) {
     if (parseShutter(next(), index) && !ctx_.shutters->command(index, action, 0, CommandSource::Serial))
       io_->println("Not done (see the log; 'status' may help)");
+#endif
+#if SC_LIGHTS
   } else if ((!strcasecmp(cmd, "on") || !strcasecmp(cmd, "off")) && parseAction(cmd, action)) {
     const char* n = next();
     Light* light = n ? Light::at(atoi(n) - 1) : nullptr;
     if (!light) io_->printf("No light %s (see 'status')\n", n ? n : "");
     else if (!light->command(action, 0, CommandSource::Serial)) io_->println("Not done (see the log)");
+#endif
+#if SC_SHUTTERS
   } else if (!strcasecmp(cmd, "pos") || !strcasecmp(cmd, "calibrate")) {
     const bool calibrate = !strcasecmp(cmd, "calibrate");
     if (!parseShutter(next(), index)) return;
@@ -306,10 +339,12 @@ void SerialConsole::execute(char* line) {
     } else {
       ctx_.shutters->command(index, DeviceAction::SetPosition, pos, CommandSource::Serial);
     }
+#endif
+#if SC_REMOTES
   } else if (!strcasecmp(cmd, "learn")) {
     const char* a = next();
     if (a && !strcasecmp(a, "cancel")) {
-      ctx_.shutters->cancelLearn();
+      ctx_.remotes->cancelLearn();
       return;
     }
     MotorCommand button;
@@ -317,7 +352,8 @@ void SerialConsole::execute(char* line) {
       io_->println("Usage: learn <n> <up|stop|down>");
       return;
     }
-    ctx_.shutters->startLearn(index, button, millis());
+    ctx_.remotes->startLearn(index, button, millis());
+#endif
   } else if (!strcasecmp(cmd, "pairing")) {
     pairing();
   } else if (!strcasecmp(cmd, "cloud")) {
@@ -330,8 +366,10 @@ void SerialConsole::execute(char* line) {
     pins();
   } else if (!strcasecmp(cmd, "status")) {
     status();
+#if SC_REMOTES
   } else if (!strcasecmp(cmd, "rf")) {
     rf();
+#endif
   } else if (!strcasecmp(cmd, "log")) {
     String text;
     Log::history(text);

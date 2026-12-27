@@ -16,7 +16,9 @@
 namespace sc {
 
 class ConfigStore;
+#if SC_SHUTTERS
 class ShutterController;
+#endif
 class WifiService;
 class MqttService;
 class DeviceIdentity;
@@ -34,7 +36,9 @@ class LocalApi {
   struct Context {
     AppConfig* cfg;
     ConfigStore* store;
+#if SC_SHUTTERS
     ShutterController* shutters;
+#endif
     WifiService* wifi;
     MqttService* mqtt;  // Home Assistant, nullptr in the production build
     DeviceIdentity* identity;
@@ -85,8 +89,12 @@ class LocalApi {
   void handshake(Session& s, JsonObjectConst msg, BridgeJob& j);
   void command(Session& s, const char* json, BridgeJob& j);
   void execute(Session& s, JsonObjectConst req, JsonObject reply);
+#if SC_SHUTTERS
   bool shutterCommand(JsonObjectConst req, JsonObject reply);
+#endif
+#if SC_LIGHTS
   bool lightCommand(JsonObjectConst req, JsonObject reply);
+#endif
   void buildState(JsonObject out);
   void buildSettings(JsonObject out);
   String signedFrame(Session& s, JsonDocument& doc);

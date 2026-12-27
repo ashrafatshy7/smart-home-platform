@@ -7,6 +7,9 @@
 // Bytes:  0 start byte | 1-3 remote ID | 4-5 channel | 6 command | 7 checksum
 //         checksum = (byte1 + ... + byte6) mod 256 (byte 0 is not included).
 
+#include "../core/Types.h"
+#if SC_REMOTES
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -136,3 +139,5 @@ class Decoder {
 
 }  // namespace aok
 }  // namespace sc
+
+#endif  // SC_REMOTES

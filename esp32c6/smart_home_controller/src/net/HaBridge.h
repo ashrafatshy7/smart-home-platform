@@ -3,6 +3,8 @@
 // Home Assistant over MQTT: the shutters and lights, all settings (see HaEntities.h),
 // remote learning and diagnostics.
 //
+// Only what is compiled (Features.h) has topics and entities.
+//
 // Topics (<base> = mqtt.base_topic, N = number of the device in the sketch):
 //   <base>/status                 online / offline (retained, last will)
 //   <base>/shutterN/state         opening / closing / open / closed / stopped (retained)
@@ -35,9 +37,11 @@ namespace sc {
 
 class ConfigStore;
 class Device;
-class ShutterController;
 class WifiService;
+#if SC_REMOTES
+class RemoteControl;
 class RfReceiver;
+#endif
 
 class HaBridge {
  public:
@@ -45,8 +49,13 @@ class HaBridge {
   // call settingsRejected() so Home Assistant shows the stored values again.
   using PatchHandler = std::function<void(JsonVariantConst patch)>;
 
-  void begin(const AppConfig& cfg, const ConfigStore& store, MqttService& mqtt, ShutterController& shutters,
-             WifiService& wifi, RfReceiver& rx, PatchHandler onPatch);
+  void begin(const AppConfig& cfg, const ConfigStore& store, MqttService& mqtt, WifiService& wifi, PatchHandler onPatch);
+#if SC_REMOTES
+  void setRemotes(RemoteControl& remotes, RfReceiver& rx) {
+    remotes_ = &remotes;
+    rx_ = &rx;
+  }
+#endif
   void loop(uint32_t nowMs);
   void settingsRejected() { settingsDirty_ = true; }
   // Returns true when a command id was already executed (SyncManager::duplicate).
@@ -57,17 +66,27 @@ class HaBridge {
   void announce(uint32_t nowMs);
   bool publishDiscoveryItem(uint16_t n);  // false when n is past the last item
   void clearDiscovery(const char* component, const char* id);
+#if SC_SHUTTERS
   void publishCover(uint8_t i);
+#endif
+#if SC_LIGHTS
   void publishLight(uint8_t i);
+#endif
   void publishSetting(const ha::Entity& e, const char* list, uint8_t index);
   void publishFixed(uint8_t which);
   bool publishState(const Device& d);
+#if SC_SHUTTERS
   bool publishShutter(uint8_t i);
+#endif
   void handleJsonCommand(Device& d, const MqttService::Message& m);
   void publishSettings();
+#if SC_REMOTES
   void publishLearn();
+#endif
   void publishDiag(uint32_t nowMs);
+#if SC_REMOTES
   void publishLastRf();
+#endif
   void handle(const MqttService::Message& m);
   void handleCommand(const char* payload);
 
@@ -78,9 +97,13 @@ class HaBridge {
   const AppConfig* cfg_ = nullptr;
   const ConfigStore* store_ = nullptr;
   MqttService* mqtt_ = nullptr;
-  ShutterController* shutters_ = nullptr;
   WifiService* wifi_ = nullptr;
+#if SC_REMOTES
+  RemoteControl* remotes_ = nullptr;
   RfReceiver* rx_ = nullptr;
+  uint32_t learnRevision_ = 0;
+  uint32_t rfRevision_ = 0;
+#endif
   PatchHandler onPatch_;
   DuplicateFn duplicate_;
   char uid_[16] = {};
@@ -92,9 +115,7 @@ class HaBridge {
   bool lastMoving_[kMaxDevices] = {};
   uint32_t settingsRevision_ = 0;
   bool settingsDirty_ = false;
-  uint32_t learnRevision_ = 0;
   uint32_t lastDiagMs_ = 0;
-  uint32_t rfRevision_ = 0;
 };
 
 }  // namespace sc

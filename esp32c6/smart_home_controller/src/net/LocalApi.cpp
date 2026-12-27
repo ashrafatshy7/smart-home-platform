@@ -54,7 +54,9 @@ struct Allowed {
 };
 constexpr Allowed kAllowed[] = {
     {"device", {"name", nullptr}},
+#if SC_SHUTTERS
     {"buttons", {"long_press_all", nullptr}},
+#endif
     {"led", {"brightness", nullptr}},
 #if SC_HOME_ASSISTANT
     {"mqtt", {"host", "port", "user", "password", "base_topic", nullptr}},
@@ -63,8 +65,12 @@ constexpr Allowed kAllowed[] = {
 };
 // Lists by device number.
 constexpr Allowed kAllowedLists[] = {
+#if SC_SHUTTERS
     {"shutters", {"name", "travel_up_s", "travel_down_s", "end_overrun_s", nullptr}},
+#endif
+#if SC_LIGHTS
     {"lights", {"name", nullptr}},
+#endif
 };
 
 bool keyIn(const char* key, const char* const* list, size_t n) {
@@ -164,13 +170,20 @@ void LocalApi::info(BridgeJob& j) {
   doc["model"] = "ESP32-C6 smart home controller";
   doc["firmwareVersion"] = kFirmwareVersion;
   doc["channels"] = Device::highestNumber();
-  bool covers = false, lights = false;
-  for (const Device* d = Device::first(); d; d = d->next())
-    (d->capability() == Capability::Cover ? covers : lights) = true;
+  auto has = [](Capability c) {
+    for (const Device* d = Device::first(); d; d = d->next())
+      if (d->capability() == c) return true;
+    return false;
+  };
   JsonArray caps = doc["capabilities"].to<JsonArray>();
+  const bool covers = SC_SHUTTERS && has(Capability::Cover);
+#if SC_SHUTTERS
   if (covers)
     for (const char* c : {"open", "close", "stop", "position", "calibrate"}) caps.add(c);
-  if (lights) caps.add("onoff");
+#endif
+#if SC_LIGHTS
+  if (has(Capability::OnOff)) caps.add("onoff");
+#endif
   doc["positionEstimated"] = covers;  // computed from the travel times, no sensor
   doc["claimed"] = ctx_.clients->count() > 0;
   doc["pairing"] = claimAllowed();
@@ -488,6 +501,7 @@ void LocalApi::command(Session& s, const char* frame, BridgeJob& j) {
   j.out = signedFrame(s, reply);
 }
 
+#if SC_SHUTTERS
 bool LocalApi::shutterCommand(JsonObjectConst req, JsonObject reply) {
   JsonVariantConst ch = req["ch"];
   const bool all = ch.is<const char*>() && !strcmp(ch.as<const char*>(), "all");
@@ -510,7 +524,9 @@ bool LocalApi::shutterCommand(JsonObjectConst req, JsonObject reply) {
   if (!ok) return reply["error"] = "not_ready", false;
   return true;
 }
+#endif
 
+#if SC_LIGHTS
 bool LocalApi::lightCommand(JsonObjectConst req, JsonObject reply) {
   JsonVariantConst ch = req["ch"];
   Light* light = ch.is<int>() ? Light::at(ch.as<int>() - 1) : nullptr;
@@ -520,6 +536,7 @@ bool LocalApi::lightCommand(JsonObjectConst req, JsonObject reply) {
   if (!light->command(action, 0, CommandSource::App)) return reply["error"] = "not_ready", false;
   return true;
 }
+#endif
 
 void LocalApi::execute(Session& s, JsonObjectConst req, JsonObject reply) {
   const char* op = req["op"] | "";
@@ -527,10 +544,13 @@ void LocalApi::execute(Session& s, JsonObjectConst req, JsonObject reply) {
   if (!strcmp(op, "ping")) {
   } else if (!strcmp(op, "state")) {
     buildState(reply["state"].to<JsonObject>());
-  } else if (!strcmp(op, "shutter")) {
-    ok = shutterCommand(req, reply);
+#if SC_LIGHTS
   } else if (!strcmp(op, "light")) {
     ok = lightCommand(req, reply);
+#endif
+#if SC_SHUTTERS
+  } else if (!strcmp(op, "shutter")) {
+    ok = shutterCommand(req, reply);
   } else if (!strcmp(op, "calibrate")) {
     Shutter* shutter = Shutter::at((req["ch"] | 0) - 1);
     const float p = req["position"] | -1.0f;
@@ -540,6 +560,7 @@ void LocalApi::execute(Session& s, JsonObjectConst req, JsonObject reply) {
     } else {
       shutter->calibrate(p);
     }
+#endif
   } else if (!strcmp(op, "rename")) {
     JsonDocument patch;
     const char* name = req["name"] | "";
@@ -548,12 +569,12 @@ void LocalApi::execute(Session& s, JsonObjectConst req, JsonObject reply) {
     for (JsonVariantConst c : chans) {
       const int ch = c["ch"] | 0;
       const char* n = c["name"] | "";
-      static_assert(sizeof(ShutterConfig::name) == sizeof(LightConfig::name), "one limit for every name");
-      if (!Device::find(ch) || !proto::isCleanText(n, sizeof(ShutterConfig::name) - 1)) {
+      const Device* d = Device::find(ch);
+      if (!d || !proto::isCleanText(n, kDeviceNameSize - 1)) {
         ok = false;
         break;
       }
-      const char* list = Light::at(ch - 1) ? "lights" : "shutters";
+      const char* list = settingsListOf(d->capability());
       for (int k = patch[list].size(); k < ch; ++k) patch[list].add<JsonObject>();
       patch[list][ch - 1]["name"] = n;
     }

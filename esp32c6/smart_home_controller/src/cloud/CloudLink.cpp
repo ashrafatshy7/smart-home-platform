@@ -12,7 +12,7 @@
 #include "../core/System.h"
 #include "../core/Version.h"
 #include "../identity/DeviceIdentity.h"
-#include "../shutter/JsonCommand.h"
+#include "../device/JsonCommand.h"
 #include "../device/Device.h"
 #include "../sync/SyncManager.h"
 #include "CloudServer.h"

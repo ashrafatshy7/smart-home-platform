@@ -10,6 +10,9 @@
 //  * The button toggles the light when it is pressed, also without Wi-Fi.
 //  * The light is off after every start: after a power cut nothing goes on by itself.
 
+#include "../core/Types.h"
+#if SC_LIGHTS
+
 #include <Arduino.h>
 
 #include "../config/Config.h"
@@ -58,3 +61,5 @@ class Light : public Device {
 };
 
 }  // namespace sc
+
+#endif  // SC_LIGHTS

@@ -97,7 +97,9 @@ void SyncManager::loop(uint32_t nowMs) {
   for (const Device* d = Device::first(); d; d = d->next()) {
     ChannelState st;
     d->state(st);
+#if SC_SHUTTERS
     moving |= st.motion != ChannelMotion::Idle;
+#endif
     if (st.revision == seen_[d->index()]) continue;
     seen_[d->index()] = st.revision;
     if (rev_.bump()) saveBoot();
@@ -120,7 +122,9 @@ void SyncManager::serve(Link& l, bool moving, uint32_t nowMs) {
     return;
   }
   // While something moves, the position goes out at most every position_report_ms.
+#if SC_SHUTTERS
   if (moving && l.moving && elapsedMs(nowMs, l.lastPublishMs) < cfg_->mqtt.positionReportMs) return;
+#endif
   if (publishState(l)) {
     l.dirty = false;
     l.lastPublishMs = nowMs;

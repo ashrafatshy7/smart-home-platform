@@ -12,21 +12,29 @@
 // Flash Size: 8MB, Partition Scheme: "Custom" (this folder's partitions.csv).
 // The first 3.x upload onto a 2.x board must be done over USB (README.md).
 
+#include "Features.h"
 #include "src/app/App.h"
 #include "src/input/Pairing.h"
 #include "src/light/Light.h"
 #include "src/shutter/Shutter.h"
 
-using sc::Button;
-using sc::Buttons;
-using sc::Light;
 using sc::Pairing;
-using sc::Relay;
+#if SC_SHUTTERS
+using sc::Buttons;
 using sc::Relays;
 using sc::Shutter;
+#endif
+#if SC_LIGHTS
+using sc::Button;
+using sc::Light;
+using sc::Relay;
+#endif
 
 // Everything that is connected to this board. One line adds a device, nothing else has
 // to be changed; the user gives it a name in the app.
+//
+// Features.h (next to this file) chooses what is compiled: shutters, the receiver of their
+// remotes, lights. A board with only lights has no code for shutters, and the other way round.
 //
 // The order of the lines is the order everywhere: in the app, on the server, in the serial
 // monitor. Shutter, light, shutter here is shutter, light, shutter there.

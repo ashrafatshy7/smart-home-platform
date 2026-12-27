@@ -1,4 +1,5 @@
 #include "Light.h"
+#if SC_LIGHTS
 
 #include <driver/gpio.h>
 
@@ -85,3 +86,5 @@ bool Light::command(DeviceAction action, float, CommandSource source) {
 }
 
 }  // namespace sc
+
+#endif  // SC_LIGHTS

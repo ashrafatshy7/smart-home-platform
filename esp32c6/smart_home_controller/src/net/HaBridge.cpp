@@ -13,9 +13,10 @@
 #include "../core/System.h"
 #include "../core/Version.h"
 #include "../light/Light.h"
+#include "../rf/RemoteControl.h"
 #include "../rf/RfReceiver.h"
-#include "../shutter/JsonCommand.h"
-#include "../shutter/ShutterController.h"
+#include "../device/JsonCommand.h"
+#include "../shutter/Shutter.h"
 #include "WifiService.h"
 
 namespace sc {
@@ -24,7 +25,7 @@ namespace {
 constexpr const char* kTag = "ha";
 constexpr uint32_t kDiagIntervalMs = 60000;
 constexpr size_t kTopicLen = 160;
-constexpr uint8_t kFixedCount = 6;           // see publishFixed()
+constexpr uint8_t kFixedCount = SC_REMOTES ? 6 : 4;  // see publishFixed()
 constexpr uint8_t kDiscoveryPerLoop = 3;
 constexpr int kDiscoveryOutboxLimit = 6000;  // bytes; pace discovery so the heap stays free
 
@@ -70,14 +71,12 @@ String jsonPathOf(const char* path, const char* list, uint8_t index) {
 
 }  // namespace
 
-void HaBridge::begin(const AppConfig& cfg, const ConfigStore& store, MqttService& mqtt, ShutterController& shutters,
-                     WifiService& wifi, RfReceiver& rx, PatchHandler onPatch) {
+void HaBridge::begin(const AppConfig& cfg, const ConfigStore& store, MqttService& mqtt, WifiService& wifi,
+                     PatchHandler onPatch) {
   cfg_ = &cfg;
   store_ = &store;
   mqtt_ = &mqtt;
-  shutters_ = &shutters;
   wifi_ = &wifi;
-  rx_ = &rx;
   onPatch_ = std::move(onPatch);
   deviceUid(uid_, sizeof(uid_));
 }
@@ -111,9 +110,13 @@ void HaBridge::loop(uint32_t nowMs) {
     ChannelState s;
     d->state(s);
     if (s.revision == published_[i]) continue;
+#if SC_SHUTTERS
     const bool moving = s.motion != ChannelMotion::Idle;
     // State changes go out at once; the position while moving at most every position_report_ms.
     const bool throttled = moving && lastMoving_[i] && elapsedMs(nowMs, lastPublishMs_[i]) < cfg_->mqtt.positionReportMs;
+#else
+    constexpr bool moving = false, throttled = false;
+#endif
     // Marked as published only when the client took the message; otherwise
     // it is tried again on the next pass (outbox full) or after reconnecting.
     if (!throttled && publishState(*d)) {
@@ -122,17 +125,23 @@ void HaBridge::loop(uint32_t nowMs) {
     }
   }
   if (settingsDirty_ || store_->revision() != settingsRevision_) publishSettings();
-  if (shutters_->learnRevision() != learnRevision_) publishLearn();
+#if SC_REMOTES
+  if (remotes_->learnRevision() != learnRevision_) publishLearn();
+#endif
   if (elapsedMs(nowMs, lastDiagMs_) >= kDiagIntervalMs) publishDiag(nowMs);
+#if SC_REMOTES
   if (rx_->revision() != rfRevision_) publishLastRf();
+#endif
 }
 
 void HaBridge::announce(uint32_t nowMs) {
   char t[kTopicLen];
   topic(t, sizeof(t), "+/set");
   mqtt_->subscribe(t, 1);
+#if SC_SHUTTERS
   topic(t, sizeof(t), "+/set_position");
   mqtt_->subscribe(t, 1);
+#endif
   topic(t, sizeof(t), "cmd");
   mqtt_->subscribe(t, 1);
   snprintf(t, sizeof(t), "%s/status", cfg_->mqtt.discoveryPrefix);  // Home Assistant restarted
@@ -146,9 +155,11 @@ void HaBridge::announce(uint32_t nowMs) {
   topic(t, sizeof(t), "status");
   mqtt_->publish(t, "online", true, 1);
   publishSettings();
-  publishLearn();
   publishDiag(nowMs);
+#if SC_REMOTES
+  publishLearn();
   publishLastRf();
+#endif
 
   discoveryNext_ = 0;
   discoveryPending_ = true;  // sent a few at a time from loop()
@@ -184,35 +195,45 @@ void HaBridge::sendDiscovery(const char* component, const char* id, const JsonDo
 // that is not one are removed, in case it was used before. (Home Assistant sorts what it
 // shows on a device page itself, so the order here does not matter.)
 bool HaBridge::publishDiscoveryItem(uint16_t n) {
+#if SC_SHUTTERS
   if (n < kMaxDevices) {
     publishCover(static_cast<uint8_t>(n));
     return true;
   }
   n -= kMaxDevices;
+#endif
+#if SC_LIGHTS
   if (n < kMaxDevices) {
     publishLight(static_cast<uint8_t>(n));
     return true;
   }
   n -= kMaxDevices;
+#endif
   if (n < kFixedCount) {
     publishFixed(static_cast<uint8_t>(n));
     return true;
   }
   n -= kFixedCount;
-  size_t perShutter, perLight, device;
+#if SC_SHUTTERS
+  size_t perShutter;
   const ha::Entity* se = ha::shutterEntities(perShutter);
-  const ha::Entity* le = ha::lightEntities(perLight);
-  const ha::Entity* de = ha::deviceEntities(device);
   if (n < perShutter * kMaxDevices) {
     publishSetting(se[n % perShutter], "shutters", static_cast<uint8_t>(n / perShutter));
     return true;
   }
   n -= perShutter * kMaxDevices;
+#endif
+#if SC_LIGHTS
+  size_t perLight;
+  const ha::Entity* le = ha::lightEntities(perLight);
   if (n < perLight * kMaxDevices) {
     publishSetting(le[n % perLight], "lights", static_cast<uint8_t>(n / perLight));
     return true;
   }
   n -= perLight * kMaxDevices;
+#endif
+  size_t device;
+  const ha::Entity* de = ha::deviceEntities(device);
   if (n < device) {
     publishSetting(de[n], nullptr, 0);
     return true;
@@ -241,6 +262,7 @@ void HaBridge::clearDiscovery(const char* component, const char* id) {
   mqtt_->publish(t, "", true, 1);  // an empty retained config removes the entity
 }
 
+#if SC_SHUTTERS
 void HaBridge::publishCover(uint8_t i) {
   JsonDocument doc;
   char id[16], buf[kTopicLen];
@@ -270,7 +292,9 @@ void HaBridge::publishCover(uint8_t i) {
   doc["qos"] = 1;
   sendDiscovery("cover", id, doc);
 }
+#endif
 
+#if SC_LIGHTS
 void HaBridge::publishLight(uint8_t i) {
   JsonDocument doc;
   char id[16], buf[kTopicLen];
@@ -287,6 +311,7 @@ void HaBridge::publishLight(uint8_t i) {
   doc["qos"] = 1;
   sendDiscovery("light", id, doc);
 }
+#endif
 
 // Status entities that are not settings.
 void HaBridge::publishFixed(uint8_t which) {
@@ -314,6 +339,25 @@ void HaBridge::publishFixed(uint8_t which) {
       sendDiscovery("sensor", "ip", doc);
       break;
     case 2:
+      startEntity(doc, "restart", "Restart");
+      topic(buf, sizeof(buf), "cmd");
+      doc["command_topic"] = buf;
+      doc["payload_press"] = "restart";
+      doc["device_class"] = "restart";
+      doc["entity_category"] = "config";
+      sendDiscovery("button", "restart", doc);
+      break;
+    case 3:
+      startEntity(doc, "open_setup", "Start AP mode (Wi-Fi setup)");
+      topic(buf, sizeof(buf), "cmd");
+      doc["command_topic"] = buf;
+      doc["payload_press"] = "setup";
+      doc["icon"] = "mdi:wifi-cog";
+      doc["entity_category"] = "config";
+      sendDiscovery("button", "open_setup", doc);
+      break;
+#if SC_REMOTES
+    case 4:
       startEntity(doc, "rf_last", "Last remote code");
       topic(buf, sizeof(buf), "rf/last");
       doc["state_topic"] = buf;
@@ -323,41 +367,30 @@ void HaBridge::publishFixed(uint8_t which) {
       doc["entity_category"] = "diagnostic";
       sendDiscovery("sensor", "rf_last", doc);
       break;
-    case 3:
+    case 5:
       startEntity(doc, "learn", "Remote learning");
       topic(buf, sizeof(buf), "learn");
       doc["state_topic"] = buf;
       doc["icon"] = "mdi:remote";
       sendDiscovery("sensor", "learn", doc);
       break;
-    case 4:
-      startEntity(doc, "restart", "Restart");
-      topic(buf, sizeof(buf), "cmd");
-      doc["command_topic"] = buf;
-      doc["payload_press"] = "restart";
-      doc["device_class"] = "restart";
-      doc["entity_category"] = "config";
-      sendDiscovery("button", "restart", doc);
-      break;
-    case 5:
-      startEntity(doc, "open_setup", "Start AP mode (Wi-Fi setup)");
-      topic(buf, sizeof(buf), "cmd");
-      doc["command_topic"] = buf;
-      doc["payload_press"] = "setup";
-      doc["icon"] = "mdi:wifi-cog";
-      doc["entity_category"] = "config";
-      sendDiscovery("button", "open_setup", doc);
-      break;
+#endif
   }
 }
 
 void HaBridge::publishSetting(const ha::Entity& e, const char* list, uint8_t index) {
   char id[48], name[96], buf[kTopicLen];
   if (list) {  // of a shutter ("s1_...") or a light ("l1_...")
-    const bool light = list[0] == 'l';
+    const char* device = nullptr;  // its name; nullptr: there is none with this number
+#if SC_SHUTTERS
+    if (list[0] == 's' && Shutter::at(index)) device = cfg_->shutters[index].name;
+#endif
+#if SC_LIGHTS
+    if (list[0] == 'l' && Light::at(index)) device = cfg_->lights[index].name;
+#endif
     snprintf(id, sizeof(id), "%c%u_%s", list[0], index + 1, e.id);
-    if (light ? !Light::at(index) : !Shutter::at(index)) return clearDiscovery(componentOf(e.kind), id);
-    snprintf(name, sizeof(name), "%s %s", light ? cfg_->lights[index].name : cfg_->shutters[index].name, e.name);
+    if (!device) return clearDiscovery(componentOf(e.kind), id);
+    snprintf(name, sizeof(name), "%s %s", device, e.name);
   } else {
     strlcpy(id, e.id, sizeof(id));
     strlcpy(name, e.name, sizeof(name));
@@ -436,7 +469,10 @@ void HaBridge::publishSetting(const ha::Entity& e, const char* list, uint8_t ind
 // ------------------------------------------------------------ states
 
 bool HaBridge::publishState(const Device& d) {
+#if SC_SHUTTERS
   if (d.capability() == Capability::Cover) return publishShutter(d.index());
+#endif
+#if SC_LIGHTS
   ChannelState s;
   d.state(s);
   char t[kTopicLen], suffix[32];
@@ -444,9 +480,11 @@ bool HaBridge::publishState(const Device& d) {
   topic(t, sizeof(t), suffix);
   if (!mqtt_->publish(t, s.on ? "ON" : "OFF", true, 1)) return false;
   published_[d.index()] = s.revision;
+#endif
   return true;
 }
 
+#if SC_SHUTTERS
 bool HaBridge::publishShutter(uint8_t i) {
   const ShutterModel& s = Shutter::at(i)->model();
   char t[kTopicLen];
@@ -466,6 +504,7 @@ bool HaBridge::publishShutter(uint8_t i) {
   if (ok) published_[i] = s.revision();
   return ok;
 }
+#endif
 
 void HaBridge::publishSettings() {
   settingsRevision_ = store_->revision();
@@ -485,13 +524,15 @@ void HaBridge::publishSettings() {
   mqtt_->publish(t, payload.c_str(), true, 1);
 }
 
+#if SC_REMOTES
 void HaBridge::publishLearn() {
-  learnRevision_ = shutters_->learnRevision();
-  const ShutterController::LearnStatus& l = shutters_->learnStatus();
+  learnRevision_ = remotes_->learnRevision();
+  const RemoteControl::LearnStatus& l = remotes_->learnStatus();
   char t[kTopicLen];
   topic(t, sizeof(t), "learn");
   mqtt_->publish(t, l.message[0] ? l.message : "Idle", true, 1);
 }
+#endif
 
 void HaBridge::publishDiag(uint32_t nowMs) {
   lastDiagMs_ = nowMs;
@@ -508,6 +549,7 @@ void HaBridge::publishDiag(uint32_t nowMs) {
   mqtt_->publish(t, payload.c_str(), true, 0);
 }
 
+#if SC_REMOTES
 void HaBridge::publishLastRf() {
   rfRevision_ = rx_->revision();
   if (rx_->recentCount() == 0) return;
@@ -526,7 +568,7 @@ void HaBridge::publishLastRf() {
   uint8_t shutter;
   MotorCommand button;
   bool release;
-  if (shutters_->identify(e.code, shutter, button, release)) {
+  if (remotes_->identify(e.code, shutter, button, release)) {
     doc["shutter"] = cfg_->shutters[shutter].name;
     doc["button"] = String(toString(button)) + (release ? " release" : "");
   }
@@ -536,6 +578,7 @@ void HaBridge::publishLastRf() {
   topic(t, sizeof(t), "rf/last");
   mqtt_->publish(t, payload.c_str(), false, 0);
 }
+#endif
 
 // ------------------------------------------------------------ commands
 
@@ -583,10 +626,12 @@ void HaBridge::handle(const MqttService::Message& m) {
     DeviceAction a;
     if (parseAction(m.payload, a)) run(a, 0);
     else SC_LOGW(kTag, "Bad payload \"%s\" on %s", m.payload, m.topic);
+#if SC_SHUTTERS
   } else if (!strcmp(what, "set_position")) {
     float p;
     if (parsePercent(m.payload, p)) run(DeviceAction::SetPosition, p);
     else SC_LOGW(kTag, "Bad position \"%s\"", m.payload);
+#endif
   }
 }
 
@@ -608,22 +653,30 @@ void HaBridge::handleJsonCommand(Device& d, const MqttService::Message& m) {
 }
 
 void HaBridge::handleCommand(const char* payload) {
+#if SC_REMOTES
   char a[16] = {};
+#endif
+#if SC_SHUTTERS
   unsigned n = 0;
   float value = 0;
+#endif
   if (!strcasecmp(payload, "restart")) {
     System::scheduleRestart(500, "Home Assistant");
   } else if (!strcasecmp(payload, "setup")) {
     wifi_->requestProvisioning(ProvMode::SoftAp);  // secured AP mode with the setup page
+#if SC_REMOTES
   } else if (sscanf(payload, "learn %15s", a) == 1 && !strcasecmp(a, "cancel")) {
-    shutters_->cancelLearn();
+    remotes_->cancelLearn();
   } else if (sscanf(payload, "learn %u %15s", &n, a) == 2 && Shutter::at(static_cast<int>(n) - 1)) {
     MotorCommand button;
-    if (parseMotorCommand(a, button)) shutters_->startLearn(static_cast<uint8_t>(n - 1), button, millis());
+    if (parseMotorCommand(a, button)) remotes_->startLearn(static_cast<uint8_t>(n - 1), button, millis());
     else SC_LOGW(kTag, "Unknown button \"%s\"", a);
+#endif
+#if SC_SHUTTERS
   } else if (sscanf(payload, "calibrate %u %f", &n, &value) == 2 && Shutter::at(static_cast<int>(n) - 1) && value >= 0.0f &&
              value <= 100.0f) {
     Shutter::at(static_cast<int>(n) - 1)->calibrate(value);
+#endif
   } else {
     SC_LOGW(kTag, "Unknown command \"%s\"", payload);
   }

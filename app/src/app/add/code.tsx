@@ -41,7 +41,7 @@ export default function SetupCode() {
     if (!norm) return setError(t('add.invalidCode'));
     setError(null);
     haptic.success();
-    setInfo({ deviceId: id, setupCode: norm, type: 'dual_shutter' });
+    setInfo({ deviceId: id, setupCode: norm });
     setChosen(true);
     if (apNext) goAp();
   };

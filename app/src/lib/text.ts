@@ -2,7 +2,7 @@
 // identity/ClientRegistry.h). Hebrew and Arabic letters take 2 bytes each, so
 // names are cut by bytes, never in the middle of a character.
 export const DEVICE_NAME_BYTES = 31;
-export const SHUTTER_NAME_BYTES = 31;
+export const CHANNEL_NAME_BYTES = 31;
 export const CLIENT_NAME_BYTES = 40;
 
 export function utf8Length(s: string): number {

@@ -5,7 +5,7 @@ Python standard library only. It writes the shared test vectors that the
 firmware host tests (C++) and the app tests (TypeScript) both check against:
 
   docs/protocol-test-vectors.json
-  shutter_controller/test/vectors.h
+  smart_home_controller/test/vectors.h
 
 Run: python3 tools/gen_vectors.py
 """
@@ -107,9 +107,9 @@ def main():
         name = "k" + "".join(p[:1].upper() + p[1:] for p in k.split("_"))
         lines.append(f"constexpr const char* {name} = {json.dumps(val)};")
     lines.append("}  // namespace vec")
-    with open(os.path.join(root, "shutter_controller", "test", "vectors.h"), "w") as f:
+    with open(os.path.join(root, "smart_home_controller", "test", "vectors.h"), "w") as f:
         f.write("\n".join(lines) + "\n")
-    print("wrote docs/protocol-test-vectors.json and shutter_controller/test/vectors.h")
+    print("wrote docs/protocol-test-vectors.json and smart_home_controller/test/vectors.h")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "התחברות ל-Smart Home",
-        "description": "התחברו עם החשבון של אפליקציית Smart Home. כל התריסים שבחשבון יתווספו.",
+        "description": "התחברו עם החשבון של אפליקציית Smart Home. כל התריסים והאורות שבחשבון יתווספו.",
         "data": {
           "email": "אימייל",
           "password": "סיסמה",

@@ -35,7 +35,7 @@ export function DeviceRow({ device }: { device: Device }) {
   const via = useApp((s) => s.via[device.deviceId]);
   const link = useApp((s) => s.link[device.deviceId]);
   const statusText = useStatusText();
-  const moving = live?.channels.some((ch) => ch.motion !== 'idle');
+  const moving = live?.channels.some((ch) => ch.cap === 'cover' && ch.motion !== 'idle');
   return (
     <Card onPress={() => router.push(`/device/${device.deviceId}`)}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>

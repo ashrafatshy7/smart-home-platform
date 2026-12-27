@@ -35,6 +35,7 @@ describe('through the server', () => {
       ['PATCH', '', { name: 'mine' }],
       ['DELETE', ''],
       ['POST', '/commands', { channel: 1, action: 'open' }],
+      ['POST', '/commands', { channel: 1, action: 'on' }],
     ];
     for (const [method, rest, body] of attempts) {
       const foreign = await thief.call(method, `/v1/devices/${device.id}${rest}`, body);
@@ -123,6 +124,7 @@ describe('directly at the MQTT broker', () => {
     for (const topic of ['#', '+/#', 'devices/#', 'devices/+/state', `${base}/#`, `${base}/state`, `${base}/+/set`, '$SYS/#', '$CONTROL/#'])
       await spy.subscribeAsync(topic, { qos: 1 }).catch(() => undefined);
     await spy.publishAsync(`${base}/shutter1/set`, '{"action":"open","id":"evil"}', { qos: 1 }).catch(() => undefined);
+    await spy.publishAsync(`${base}/light1/set`, '{"action":"on","id":"evil"}', { qos: 1 }).catch(() => undefined);
     await spy.publishAsync(`${base}/cmd`, 'restart', { qos: 1 }).catch(() => undefined);
     await spy.publishAsync(`${base}/state`, JSON.stringify({ rev: 9e9, channels: [] }), { qos: 1, retain: true }).catch(() => undefined);
     await spy.publishAsync(`${base}/status`, 'offline', { qos: 1, retain: true }).catch(() => undefined);

@@ -15,6 +15,7 @@ import { apSsidFor, derivePairingSecrets } from '../../lib/crypto/pairing';
 import { randomHex } from '../../lib/crypto/random';
 import { haptic } from '../../lib/haptics';
 import { deviceManager } from '../../lib/net/manager';
+import { kindsOf } from '../../lib/protocol/types';
 import { realDeps } from '../../lib/provisioning/adapters';
 import {
   AP_STAGES,
@@ -33,7 +34,7 @@ import {
 import { cleanName, DEVICE_NAME_BYTES } from '../../lib/text';
 import { usePairing } from '../../state/pairing';
 import { getClientId, saveDeviceKey } from '../../state/secure';
-import { useApp } from '../../state/store';
+import { defaultIcon, useApp } from '../../state/store';
 import { radius, space, useTheme } from '../../theme';
 
 type StageStatus = 'pending' | 'active' | 'done' | 'failed';
@@ -147,7 +148,7 @@ export default function Progress() {
         positionEstimated: result.info.positionEstimated,
         host: result.host,
         roomId: prev?.roomId ?? null,
-        icon: prev?.icon ?? 'blinds',
+        icon: prev?.icon ?? defaultIcon(kindsOf(result.info.capabilities, result.state?.channels)),
         favorite: prev?.favorite ?? true,
         addedAt: prev?.addedAt ?? Date.now(),
       });

@@ -1,6 +1,6 @@
 import type { CloudDevice } from '../lib/cloud/types';
 import { parseDevice, parseUpdate } from '../lib/cloud/types';
-import { DEFAULT_SETTINGS, type Device, migrate } from '../state/store';
+import { type AppState, DEFAULT_SETTINGS, defaultIcon, type Device, migrate, shutterDevices } from '../state/store';
 import { merge } from '../state/sync';
 
 jest.mock('@react-native-async-storage/async-storage', () => jest.requireActual('@react-native-async-storage/async-storage/jest/async-storage-mock'));
@@ -37,11 +37,58 @@ describe('the account decides', () => {
   });
 });
 
+describe('controllers with lights', () => {
+  const reported = (...caps: ('cover' | 'onoff')[]) => parseDevice({ id: A, state: { channels: caps.map((cap, i) => ({ ch: i + 1, cap })) } })!.state;
+  const first = (d: CloudDevice, prev?: Device) => merge({ devices: prev ? { [A]: prev } : {}, rooms: [] }, [d], []).devices[A];
+
+  it('are known by their channels on a phone that is not paired with them', () => {
+    const added = first(cloudDevice(A));
+    expect(added.capabilities).toEqual(['position']); // nothing reported yet
+    expect(first(cloudDevice(A, { state: reported('onoff') }), added).capabilities).toEqual(['onoff']);
+    const mixed = first(cloudDevice(A, { state: reported('onoff', 'cover') }), added);
+    expect(mixed.capabilities).toEqual(['position', 'onoff']);
+    expect(first(cloudDevice(A), mixed).capabilities).toEqual(['position', 'onoff']);
+    // A paired phone has it from the device itself, but may be away when that gets another sketch.
+    const paired = (capabilities: string[], ...caps: ('cover' | 'onoff')[]) => first(cloudDevice(A, { state: reported(...caps) }), device(A, { capabilities })).capabilities;
+    expect(paired(['open', 'position'], 'cover')).toEqual(['open', 'position']);
+    expect(paired(['open', 'position'], 'cover', 'onoff')).toEqual(['open', 'position', 'onoff']);
+    expect(paired(['onoff'], 'onoff', 'cover')).toEqual(['onoff', 'position']);
+  });
+
+  it('have the light icon only when there is no shutter, and keep the chosen one', () => {
+    expect(defaultIcon({ shutters: false, lights: true })).toBe('light');
+    expect(defaultIcon({ shutters: true, lights: true })).toBe('blinds');
+    expect(defaultIcon({ shutters: false, lights: false })).toBe('blinds');
+    expect(first(cloudDevice(A, { icon: 'spaceship', state: reported('onoff') })).icon).toBe('light');
+    expect(first(cloudDevice(A, { icon: 'light', state: reported('cover') })).icon).toBe('light');
+    expect(first(cloudDevice(A, { icon: 'bed', state: reported('onoff') })).icon).toBe('bed');
+  });
+
+  it('are not opened and closed together with the shutters', () => {
+    const live = (...caps: ('cover' | 'onoff')[]) => ({ channels: reported(...caps) });
+    const state = {
+      devices: { [A]: device(A, { addedAt: 3 }), [B]: device(B, { addedAt: 1 }), [C]: device(C, { addedAt: 2, capabilities: ['onoff'] }) },
+      live: { [A]: live('onoff', 'cover'), [B]: live('onoff', 'onoff') },
+    } as unknown as AppState;
+    expect(shutterDevices(state)).toEqual([A]);
+    // Before the first state: what each said when it was added.
+    expect(shutterDevices({ ...state, live: {} })).toEqual([B, A]);
+  });
+});
+
 describe('answers of the server are checked', () => {
   it('refuses what is not a device and drops broken channels', () => {
     expect(parseDevice({ id: '../../etc' })).toBeNull();
     expect(parseDevice({ id: A, state: { channels: [{ ch: 1, position: 500 }, 'x', { position: 3 }] } })?.state).toMatchObject([{ ch: 1, position: 100 }]);
     expect(parseUpdate({ type: 'state', deviceId: 'nope', online: true })).toBeNull();
+  });
+
+  it('keeps the order of the channels, and leaves out a kind it does not know', () => {
+    const state = { channels: [{ ch: 1, cap: 'cover' }, { ch: 3, cap: 'onoff', on: true }, { ch: 4, cap: 'fan' }, { ch: 2, cap: 'cover' }] };
+    for (const list of [parseDevice({ id: A, state })!.state!, parseUpdate({ type: 'state', deviceId: A, online: true, state })!.state!]) {
+      expect(list.map((c) => c.ch)).toEqual([1, 3, 2]);
+      expect(list[1]).toMatchObject({ cap: 'onoff', on: true });
+    }
   });
 });
 

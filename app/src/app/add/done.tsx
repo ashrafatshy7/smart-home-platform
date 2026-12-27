@@ -1,4 +1,4 @@
-// Device Added: name, room, icon, shutter names and favorite. Names are sent to
+// Device Added: name, room, icon, names of the shutters and lights, and favorite. Names are sent to
 // the device too, so its web page and the other phones show them.
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -7,12 +7,15 @@ import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 
+import { byKind } from '../../components/channel';
 import { DevicePlace, type Place } from '../../components/DevicePlace';
 import { Button, Field, Notice, Screen, Section, Text } from '../../components/ui';
 import { saveDevice } from '../../lib/cloud/account';
 import { haptic } from '../../lib/haptics';
 import { deviceManager } from '../../lib/net/manager';
-import { cleanName, DEVICE_NAME_BYTES, SHUTTER_NAME_BYTES } from '../../lib/text';
+import { kindsOf } from '../../lib/protocol/types';
+import { renameRequests } from '../../lib/settings';
+import { CHANNEL_NAME_BYTES, cleanName, DEVICE_NAME_BYTES } from '../../lib/text';
 import { usePairing } from '../../state/pairing';
 import { useApp } from '../../state/store';
 import { space, useTheme } from '../../theme';
@@ -36,16 +39,15 @@ export default function DeviceAdded() {
     setSaving(true);
     const devName = cleanName(name, DEVICE_NAME_BYTES) || device.name;
     const chans = channels
-      .map((ch, i) => ({ ch: ch.ch, name: cleanName(names[i] ?? '', SHUTTER_NAME_BYTES) }))
+      .map((ch, i) => ({ ch: ch.ch, name: cleanName(names[i] ?? '', CHANNEL_NAME_BYTES) }))
       .filter((x, i) => x.name && x.name !== channels[i].name);
     // A second press after a failure finishes anyway.
     if (!warn) {
       try {
         await saveDevice(id, { name: devName, ...place });
-        if (devName !== result.state?.name || chans.length > 0) {
-          if (!(await deviceManager.waitOnline(id, 10000))) throw new Error('offline');
-          await deviceManager.request(id, 'rename', { name: devName, channels: chans });
-        }
+        const renames = renameRequests(devName === result.state?.name ? undefined : devName, chans);
+        if (renames.length > 0 && !(await deviceManager.waitOnline(id, 10000))) throw new Error('offline');
+        for (const r of renames) await deviceManager.request(id, 'rename', r);
       } catch {
         setSaving(false);
         setWarn(t('added.notSaved'));
@@ -76,11 +78,11 @@ export default function DeviceAdded() {
         <Field label={t('added.deviceName')} value={name} onChangeText={setName} />
       </Section>
       {channels.length > 0 ? (
-        <Section title={t('added.shutterNames')}>
+        <Section title={byKind(kindsOf([], channels), { shutters: t('added.shutterNames'), lights: t('added.lightNames'), both: t('added.channelNames') })}>
           {channels.map((ch, i) => (
             <Field
               key={ch.ch}
-              label={t('added.shutter', { n: ch.ch })}
+              label={t(ch.cap === 'onoff' ? 'added.light' : 'added.shutter', { n: ch.ch })}
               value={names[i] ?? ''}
               onChangeText={(v) => setNames((prev) => prev.map((p, k) => (k === i ? v : p)))}
             />

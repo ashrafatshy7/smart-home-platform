@@ -1,3 +1,4 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useEffect } from 'react';
 import { type StyleProp, View, type ViewStyle } from 'react-native';
 import Animated, {
@@ -12,13 +13,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
-import { radius, space, useTheme } from '../theme';
+import { space, useTheme } from '../theme';
 import { Card, Text } from './ui';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-// Illustration of the gesture: both STOP buttons held while a ring fills for 5 s
-// (EZ) or 10 s (AP), then the status light shows that mode's colour.
+// Illustration of the gesture: a button is held while a ring fills for 5 s (EZ) or
+// 10 s (AP), then the status light shows that mode's colour. The button has no name:
+// which ones they are, and whether one or two, differs from device to device.
 function HoldVisual({ mode }: { mode: 'ez' | 'ap' }) {
   const { c } = useTheme();
   const holdMs = mode === 'ez' ? 5000 : 10000;
@@ -42,22 +44,20 @@ function HoldVisual({ mode }: { mode: 'ez' | 'ap' }) {
   const pressed = useAnimatedStyle(() => ({ transform: [{ scale: progress.value > 0 && progress.value < 1 ? 0.94 : 1 }] }));
   return (
     <View style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: space.lg, flexDirection: 'row', gap: space.xl }}>
-      <Animated.View style={[{ width: 64, height: 44, borderRadius: radius.sm, backgroundColor: c.danger, alignItems: 'center', justifyContent: 'center' }, pressed]}>
-        <Text variant="caption" color="#fff">STOP</Text>
-      </Animated.View>
       <View style={{ width: 100, height: 100, alignItems: 'center', justifyContent: 'center' }}>
         <Svg width={100} height={100} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
           <Circle cx={50} cy={50} r={R} stroke={c.surfaceAlt} strokeWidth={6} fill="none" />
           <AnimatedCircle cx={50} cy={50} r={R} stroke={c.accent} strokeWidth={6} fill="none" strokeLinecap="round" strokeDasharray={`${C} ${C}`} animatedProps={ringProps} />
         </Svg>
-        <Animated.View style={[{ width: 22, height: 22, borderRadius: 11, backgroundColor: ledColor }, ledStyle]} />
+        <Animated.View style={[{ width: 62, height: 62, borderRadius: 31, backgroundColor: c.danger, alignItems: 'center', justifyContent: 'center' }, pressed]}>
+          <MaterialCommunityIcons name="gesture-tap-hold" size={34} color="#fff" />
+        </Animated.View>
         <Text variant="caption" color={c.textMuted} style={{ position: 'absolute', bottom: -18 }}>
-          {holdMs / 1000} s
+          {/* Isolated left-to-right: "5 s" also between Hebrew or Arabic. */}
+          {`\u2066${holdMs / 1000} s\u2069`}
         </Text>
       </View>
-      <Animated.View style={[{ width: 64, height: 44, borderRadius: radius.sm, backgroundColor: c.danger, alignItems: 'center', justifyContent: 'center' }, pressed]}>
-        <Text variant="caption" color="#fff">STOP</Text>
-      </Animated.View>
+      <Animated.View style={[{ width: 28, height: 28, borderRadius: 14, backgroundColor: ledColor }, ledStyle]} />
     </View>
   );
 }

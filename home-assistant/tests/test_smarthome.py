@@ -8,16 +8,17 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 import pytest
 
-from custom_components.smarthome.api import InvalidServerError, server_address
+from custom_components.smarthome.api import InvalidServerError, Light, Shutter, parse_channels, server_address
 from custom_components.smarthome.const import CONF_REFRESH_TOKEN, DOMAIN
 
-from .conftest import DEVICE, EMAIL, PASSWORD, FakeServer, channel, device, eventually
+from .conftest import DEVICE, EMAIL, PASSWORD, FakeServer, channel, device, eventually, light
 
 ONE = "cover.living_room_shutter_1"
 TWO = "cover.living_room_shutter_2"
+LAMP = "light.living_room_light_3"
 ADDRESS = "https://server.example"
 
 type SignIn = Callable[..., Awaitable[dict[str, Any]]]
@@ -56,8 +57,18 @@ def state(hass: HomeAssistant, entity_id: str) -> str | None:
 
 
 async def call(hass: HomeAssistant, service: str, entity_id: str = ONE, **data: Any) -> None:
-    """Use an action of the shutters."""
-    await hass.services.async_call("cover", service, {"entity_id": entity_id, **data}, blocking=True)
+    """Use an action of the shutters or lights."""
+    await hass.services.async_call(entity_id.split(".")[0], service, {"entity_id": entity_id, **data}, blocking=True)
+
+
+def order(hass: HomeAssistant, domain: str) -> list[str]:
+    """Return the names of the shutters or lights in the order in which they were added."""
+    return [s.name.removeprefix("Living room ") for s in hass.states.async_all(domain)]
+
+
+async def report(server: FakeServer, *channels: dict[str, Any]) -> None:
+    """Let the controller report these channels."""
+    await server.send({"type": "state", "deviceId": DEVICE, "online": True, "state": {"channels": list(channels)}})
 
 
 # ---- signing in
@@ -143,29 +154,148 @@ async def test_same_account_twice(server: FakeServer, entry: ConfigEntry, sign_i
     assert (server.logins, server.logouts) == (2, 1)
 
 
+# ---- shutters and lights
+
+
+async def test_shutters_and_lights(hass: HomeAssistant, server: FakeServer, sign_in: SignIn) -> None:
+    """A controller with both is one device. The IDs of shutters are those of earlier versions."""
+    server.devices = [device(state={"channels": [channel(1), light(3, True), channel(2, 0)]})]
+    entry = (await sign_in())["result"]
+    await eventually(lambda: server.live)
+    assert (state(hass, ONE), state(hass, LAMP), state(hass, TWO)) == ("open", "on", "closed")
+    assert hass.states.get(LAMP).attributes["supported_color_modes"] == ["onoff"]
+    assert hass.states.get(LAMP).attributes["color_mode"] == "onoff"
+    (shown,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    entities = er.async_entries_for_device(er.async_get(hass), shown.id)
+    assert {e.entity_id: e.unique_id for e in entities} == {
+        ONE: f"{DEVICE}_1",
+        LAMP: f"{DEVICE}_light_3",
+        TWO: f"{DEVICE}_2",
+    }
+
+
+async def test_only_lights(hass: HomeAssistant, server: FakeServer, sign_in: SignIn) -> None:
+    """A controller without shutters does everything one with shutters does."""
+    server.devices = [device(type="smart_home", firmware="3.5.0", state={"channels": [light(3), light(1, True)]})]
+    await sign_in()
+    await eventually(lambda: server.live)
+    assert (state(hass, LAMP), state(hass, "light.living_room_light_1")) == ("off", "on")
+    assert hass.states.async_all("cover") == []
+
+    await report(server, light(3, True), light(1, True))
+    await eventually(lambda: state(hass, LAMP) == "on")
+    await server.send({"type": "state", "deviceId": DEVICE, "online": False, "state": None})
+    await eventually(lambda: state(hass, LAMP) == STATE_UNAVAILABLE)
+    await server.send({"type": "state", "deviceId": DEVICE, "online": True, "state": None})
+    await eventually(lambda: state(hass, LAMP) == "on")
+
+
+async def test_no_channels(hass: HomeAssistant, server: FakeServer, sign_in: SignIn) -> None:
+    """A controller may have none yet, and may lose all. What it reports counts, also when that is nothing."""
+    server.devices = [device(state={"channels": []})]
+    await sign_in()
+    await eventually(lambda: server.live)
+    assert hass.states.async_all(["cover", "light"]) == []
+    await report(server, channel(1), light(3))
+    await eventually(lambda: (state(hass, ONE), state(hass, LAMP)) == ("open", "off"))
+    await report(server)
+    await eventually(lambda: (state(hass, ONE), state(hass, LAMP)) == (STATE_UNAVAILABLE,) * 2)
+
+
+async def test_order_of_the_controller(hass: HomeAssistant, server: FakeServer, sign_in: SignIn) -> None:
+    """They are added as the controller reports them, not by number, also those that appear later."""
+    first = [channel(5), light(4), channel(1), light(2), channel(3)]
+    server.devices = [device(state={"channels": first})]
+    await sign_in()
+    await eventually(lambda: server.live)
+    assert order(hass, "cover") == ["Shutter 5", "Shutter 1", "Shutter 3"]
+    assert order(hass, "light") == ["Light 4", "Light 2"]
+
+    await report(server, light(9), channel(8), *first, light(7), channel(6))
+    await eventually(lambda: len(hass.states.async_all(["cover", "light"])) == 9)
+    assert order(hass, "cover")[3:] == ["Shutter 8", "Shutter 6"]
+    assert order(hass, "light")[2:] == ["Light 9", "Light 7"]
+
+
+async def test_shutter_becomes_light(
+    hass: HomeAssistant, server: FakeServer, entry: ConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The number is the same, the entity is not. The old one stays unavailable until the shutter is back."""
+    new = "light.living_room_light_2"
+    await report(server, channel(1), light(2, True))
+    await eventually(lambda: (state(hass, TWO), state(hass, new)) == (STATE_UNAVAILABLE, "on"))
+    assert state(hass, ONE) == "open"
+    await report(server, channel(1), channel(2, 0))
+    await eventually(lambda: (state(hass, TWO), state(hass, new)) == ("closed", STATE_UNAVAILABLE))
+
+    # After a new start Home Assistant itself keeps the place, and lets the user delete it.
+    server.devices = [device(state={"channels": [channel(1), light(2, True)]})]
+    await hass.config_entries.async_unload(entry.entry_id)
+    await eventually(lambda: not server.live)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await eventually(lambda: server.live)
+    assert (state(hass, TWO), state(hass, new)) == (STATE_UNAVAILABLE, "on")
+    assert hass.states.get(TWO).attributes["restored"] is True
+    assert "Traceback" not in caplog.text
+
+
+def test_parse_channels() -> None:
+    """The order stays, old firmware is understood, and what is not known is left out."""
+    channels = parse_channels(
+        {
+            "channels": [
+                light(32, True),
+                {"ch": 3, "position": 20},  # before 3.4 there is no "cap"
+                {"ch": 4, "cap": "dimmer", "on": True},
+                {"ch": 1, "cap": "onoff", "on": "yes"},
+                light(0),
+                light(33),
+                light(True),
+                channel(2),
+            ]
+        }
+    )
+    assert channels is not None
+    assert list(channels.values()) == [
+        Light(32, "Light 32", True),
+        Shutter(3, "Shutter 3", 20, "None"),
+        Light(1, "Light 1", None),
+        Shutter(2, "Shutter 2", 100, "idle"),
+    ]
+
+
+def test_nothing_reported_is_not_no_channels() -> None:
+    """An empty list is a report, a missing one is not."""
+    assert parse_channels({"channels": []}) == {}
+    for nothing in (None, {}, {"channels": None}, "x"):
+        assert parse_channels(nothing) is None
+
+
 # ---- live updates
 
 
 async def test_changes_arrive(hass: HomeAssistant, server: FakeServer, entry: ConfigEntry) -> None:
     """Movement, position, and a position nobody knows."""
 
-    async def report(**what: Any) -> None:
-        await server.send(
-            {
-                "type": "state",
-                "deviceId": DEVICE,
-                "online": True,
-                "state": {"channels": [channel(1, **what), channel(2)]},
-            }
-        )
-
-    await report(position=60, motion="closing")
+    await report(server, channel(1, 60, motion="closing"), channel(2))
     await eventually(lambda: state(hass, ONE) == "closing")
-    await report(position=0)
+    await report(server, channel(1, 0), channel(2))
     await eventually(lambda: state(hass, ONE) == "closed")
-    await report(position=50, positionKnown=False)
+    await report(server, channel(1, 50, positionKnown=False), channel(2))
     await eventually(lambda: state(hass, ONE) == STATE_UNKNOWN)
     assert hass.states.get(ONE).attributes.get("current_position") is None
+
+
+async def test_light_changes_arrive(hass: HomeAssistant, server: FakeServer, entry: ConfigEntry) -> None:
+    """On, off, a new name, and a state that is not understood."""
+    await report(server, channel(1), light(3), channel(2))
+    await eventually(lambda: state(hass, LAMP) == "off")
+    await report(server, channel(1), light(3, True), channel(2))
+    await eventually(lambda: state(hass, LAMP) == "on")
+    await report(server, channel(1), light(3, True, name="Ceiling"), channel(2))
+    await eventually(lambda: hass.states.get(LAMP).name == "Living room Ceiling")
+    await report(server, channel(1), light(3, on=None), channel(2))
+    await eventually(lambda: state(hass, LAMP) == STATE_UNKNOWN)
 
 
 async def test_nonsense_is_ignored(hass: HomeAssistant, server: FakeServer, entry: ConfigEntry) -> None:
@@ -270,20 +400,51 @@ async def test_commands(
 
 
 @pytest.mark.parametrize(
+    ("on", "service", "sent"),
+    [
+        (False, "turn_on", "on"),
+        (True, "turn_off", "off"),
+        (False, "toggle", "on"),
+        (True, "toggle", "off"),
+    ],
+)
+async def test_light_commands(
+    hass: HomeAssistant, server: FakeServer, entry: ConfigEntry, on: bool, service: str, sent: str
+) -> None:
+    """A light is switched, once. What Home Assistant shows is what the controller reports."""
+    await report(server, channel(1), light(3, on), channel(2))
+    await eventually(lambda: state(hass, LAMP))
+    before = state(hass, LAMP)
+    await call(hass, service, LAMP)
+    assert server.commands == [(DEVICE, {"channel": 3, "action": sent})]
+    assert state(hass, LAMP) == before
+
+
+@pytest.mark.parametrize(("service", "entity_id"), [("open_cover", ONE), ("turn_on", LAMP)])
+@pytest.mark.parametrize(
     ("answer", "key"),
     [
         ((409, "device_offline"), "device_offline"),
+        ((400, "bad_channel"), "command_refused"),
         ((429, "too_many_requests"), "command_refused"),
         ((500, "internal"), "cannot_connect"),
     ],
 )
 async def test_command_fails(
-    hass: HomeAssistant, server: FakeServer, entry: ConfigEntry, answer: tuple[int, str], key: str
+    hass: HomeAssistant,
+    server: FakeServer,
+    entry: ConfigEntry,
+    answer: tuple[int, str],
+    key: str,
+    service: str,
+    entity_id: str,
 ) -> None:
     """The user is told why."""
+    await report(server, channel(1), light(3), channel(2))
+    await eventually(lambda: state(hass, LAMP))
     server.command_error = answer
     with pytest.raises(HomeAssistantError) as error:
-        await call(hass, "open_cover")
+        await call(hass, service, entity_id)
     assert error.value.translation_key == key
 
 

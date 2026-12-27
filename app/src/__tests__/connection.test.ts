@@ -4,7 +4,7 @@
 import { fromHex } from '../lib/crypto/hmac';
 import { signFrame, verifyFrame } from '../lib/protocol/auth';
 import { type ConnStatus, DeviceConnection, PING_INTERVAL_MS } from '../lib/protocol/connection';
-import type { DeviceState } from '../lib/protocol/types';
+import type { DeviceState, ShutterState } from '../lib/protocol/types';
 import { V } from './vectors';
 
 jest.mock('../lib/crypto/random', () => ({
@@ -135,7 +135,7 @@ describe('DeviceConnection', () => {
     s.deliver(signFrame(session, 's', stateJson(3, 60)));
     s.deliver(signFrame(session, 's', stateJson(2, 50))); // late but unseen: accepted once
     s.deliver(signFrame(session, 's', stateJson(2, 51))); // seen: dropped
-    expect(t.states.map((x) => x.channels[0].position)).toEqual([40, 60, 50]);
+    expect(t.states.map((x) => (x.channels[0] as ShutterState).position)).toEqual([40, 60, 50]);
   });
 
   it('drops frames far outside the replay window', async () => {

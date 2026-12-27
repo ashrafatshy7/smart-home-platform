@@ -72,7 +72,7 @@
         "@orbital-systems/react-native-esp-idf-provisioning",
         {
           "transport": "softap",
-          "localNetworkPermission": "Allow $(PRODUCT_NAME) to find and control your shutter controllers on your home network.",
+          "localNetworkPermission": "Allow $(PRODUCT_NAME) to find and control your devices on your home network.",
           "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to read the name of your Wi-Fi network so it can be given to your new device."
         }
       ],

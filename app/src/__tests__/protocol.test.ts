@@ -1,6 +1,6 @@
 import { fromHex, toHex } from '../lib/crypto/hmac';
 import { authMac, claimedProof, claimProof, clientKeyFor, deviceProof, macEquals, sessionKey, signFrame, verifyFrame } from '../lib/protocol/auth';
-import { parseInfo, parseState } from '../lib/protocol/types';
+import { kindsOf, parseInfo, parseState, type ShutterState } from '../lib/protocol/types';
 import { V } from './vectors';
 
 const P = V.protocol;
@@ -68,18 +68,47 @@ describe('message validation', () => {
     expect(s.net.rssi).toBe(0);
     expect(s.net.mqtt).toBe('off');
     expect(s.channels).toHaveLength(1);
-    expect(s.channels[0].position).toBe(100);
-    expect(s.channels[0].motion).toBe('idle');
+    expect(s.channels[0]).toMatchObject({ position: 100, motion: 'idle' });
     expect(parseState({ deviceId: 1 })).toBeNull();
   });
 });
 
 describe('position of a shutter', () => {
   const channel = (extra: object) =>
-    parseState({ deviceId: 'C6-00000001', channels: [{ ch: 1, name: 'A', state: 'stopped', motion: 'idle', position: 50, ...extra }] })!.channels[0];
+    parseState({ deviceId: 'C6-00000001', channels: [{ ch: 1, name: 'A', state: 'stopped', motion: 'idle', position: 50, ...extra }] })!.channels[0] as ShutterState;
   it('is unknown only when the device says so', () => {
     expect(channel({ positionKnown: false }).positionKnown).toBe(false);
     expect(channel({ positionKnown: true }).positionKnown).toBe(true);
     expect(channel({}).positionKnown).toBe(true); // firmware before 3.3
+  });
+});
+
+describe('channels: shutters and lights', () => {
+  const channels = (list: unknown[]) => parseState({ deviceId: 'C6-00000001', channels: list })!.channels;
+  it('stay in the order of the device, whatever their numbers and kinds', () => {
+    const list = channels([
+      { ch: 1, name: 'Salon', cap: 'cover', state: 'open', motion: 'idle', position: 100 },
+      { ch: 3, name: 'Lamp', cap: 'onoff', on: true, source: 'button' },
+      { ch: 2, name: 'Kitchen', cap: 'cover', state: 'closed', motion: 'idle', position: 0 },
+    ]);
+    expect(list.map((c) => [c.ch, c.cap, c.name])).toEqual([[1, 'cover', 'Salon'], [3, 'onoff', 'Lamp'], [2, 'cover', 'Kitchen']]);
+    expect(list[1]).toEqual({ cap: 'onoff', ch: 3, name: 'Lamp', on: true }); // no position, no motion
+  });
+  it('are shutters when the firmware does not say it (before 3.4), and left out when the kind is unknown', () => {
+    expect(channels([{ ch: 1, name: 'A', position: 30 }, { ch: 2, cap: 'dimmer' }, { ch: 3, cap: 'onoff' }])).toMatchObject([
+      { ch: 1, cap: 'cover', position: 30 },
+      { ch: 3, cap: 'onoff', on: false },
+    ]);
+  });
+  it('are at most 32', () => {
+    expect(channels([{ ch: 32, cap: 'onoff' }])[0].ch).toBe(32);
+    expect(parseInfo({ protocol: 1, deviceId: V.deviceId, channels: 32, capabilities: ['onoff'] })).toMatchObject({ channels: 32, capabilities: ['onoff'] });
+  });
+  it('say which kinds a device has; its capabilities do until they are known', () => {
+    const [shutter, light] = channels([{ ch: 1, cap: 'cover' }, { ch: 2, cap: 'onoff' }]);
+    expect(kindsOf(['onoff'], [shutter])).toEqual({ shutters: true, lights: false });
+    expect(kindsOf(['position'], [light])).toEqual({ shutters: false, lights: true });
+    expect(kindsOf(['open', 'close', 'stop', 'position', 'calibrate', 'onoff'], undefined)).toEqual({ shutters: true, lights: true });
+    expect(kindsOf(['onoff'], [])).toEqual({ shutters: false, lights: true });
   });
 });

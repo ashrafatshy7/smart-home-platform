@@ -1,4 +1,4 @@
-// Home: greeting, connection summary, whole-home group control, favorites and rooms.
+// Home: greeting, connection summary, group control of all shutters, favorites and rooms.
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo } from 'react';
@@ -8,11 +8,12 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
+import { ChannelCard } from '../../components/channel';
 import { JoinAccount } from '../../components/JoinAccount';
-import { GroupBar, ShutterCard } from '../../components/shutter';
+import { GroupBar } from '../../components/shutter';
 import { Button, Card, DEVICE_ICONS, EmptyState, Screen, Section, Text } from '../../components/ui';
 import { haptic } from '../../lib/haptics';
-import { deviceList, useApp } from '../../state/store';
+import { deviceList, shutterDevices, useApp } from '../../state/store';
 import { radius, space, useTheme } from '../../theme';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -21,6 +22,7 @@ export default function Home() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const devices = useApp(useShallow(deviceList));
+  const withShutters = useApp(useShallow(shutterDevices));
   const rooms = useApp((s) => s.rooms);
   const status = useApp((s) => s.status);
   const live = useApp((s) => s.live);
@@ -70,22 +72,18 @@ export default function Home() {
                 <JoinAccount device={d} />
               </Section>
             ))}
-          <Section>
-            <GroupBar ids={devices.map((d) => d.deviceId)} title={t('home.allShutters')} />
-          </Section>
+          {withShutters.length > 0 ? (
+            <Section>
+              <GroupBar ids={withShutters} title={t('home.allShutters')} />
+            </Section>
+          ) : null}
 
           {favorites.length > 0 ? (
             <Section title={t('home.favorites')}>
               {favorites.map((d, i) =>
                 (live[d.deviceId]?.channels ?? []).map((ch) => (
                   <Animated.View key={`${d.deviceId}-${ch.ch}`} entering={FadeInDown.delay(i * 40).springify()}>
-                    <ShutterCard
-                      deviceId={d.deviceId}
-                      channel={ch}
-                      online={status[d.deviceId] === 'online'}
-                      showPosition={d.capabilities.includes('position')}
-                      onPress={() => router.push(`/device/${d.deviceId}/shutter/${ch.ch}`)}
-                    />
+                    <ChannelCard deviceId={d.deviceId} channel={ch} online={status[d.deviceId] === 'online'} showPosition={d.capabilities.includes('position')} />
                   </Animated.View>
                 )),
               )}

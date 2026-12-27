@@ -5,7 +5,7 @@
 | Area | How | Result |
 |---|---|---|
 | Firmware compiles for ESP32-C6 (core 4.0.0, 16 MB, app3M partition) | `arduino-cli compile` | builds, about 1.59 MB (50 %), no warnings from the sketch |
-| STOP gesture timing: holds of 3, 4.99, 5, 5.001, 7, 9.9, 10, 15 s; one button; staggered presses; partial release; held at boot; bounce; glitches; `millis()` overflow | `shutter_controller/test/gesture_test.cpp` | pass |
+| STOP gesture timing: holds of 3, 4.99, 5, 5.001, 7, 9.9, 10, 15 s; one button; staggered presses; partial release; held at boot; bounce; glitches; `millis()` overflow | `smart_home_controller/test/gesture_test.cpp` | pass |
 | Provisioning state machine: EZ success, lost ack, timeout → AP → restore, no fallback, wrong password, invalid data, AP retry, deadline, cancel, reconnect backoff, overflow | `test/provisioning_test.cpp` | pass |
 | SHA-256 / HMAC, setup code, derivations, protocol MACs and frames (firmware) | `test/crypto_test.cpp` + shared vectors | pass |
 | Same derivations, MACs and frames in the app | `app/src/__tests__` + the same vectors | pass |
@@ -16,6 +16,7 @@
 | 3.0: backoff + jitter, duplicate ids, state revision, cloud sync status | `test/sync_test.cpp` | pass |
 | 3.2: joining an account, answers of the server, JSON commands | `test/cloud_test.cpp` | pass |
 | 3.3: buttons, controller, position model and relay driver together on a simulated board (power cut, weeks of idling, blocked main loop, restart, factory reset, STOP held, learning, 200,000 random steps) | `test/board_test.cpp` | pass |
+| 3.5: lights (button, relay on LOW, unknown wiring, restart), the order of the lines, boards with only lights, the stored wiring of 3.3 and 3.4, topics and commands of the wrong kind | `test/board_test.cpp`, `config_test.cpp`, `cloud_test.cpp` | pass |
 | 3.3: moving the 2.x data with storage errors at every point | `test/migration_test.cpp` | pass |
 
 Everything below needs the board, the relays (motors optional at first), and phones.
@@ -42,7 +43,28 @@ New in 3.3, **motors disconnected**, watching the relay LEDs or a meter:
 - [ ] While the cloud connects (the first 10 s after a start, and after the router was off): the buttons react at once, and `log` has no "main loop was blocked / waited" line.
 - [ ] Type in the serial monitor while the controller starts: afterwards the console still answers.
 
-## 2. STOP gesture (with a stopwatch; watch the LED)
+New in 3.4, **motors disconnected**:
+- [ ] First start after the update from 3.3: `wiring` says "confirmed" for both shutters, with the same polarity as before.
+- [ ] Add a third shutter in the sketch: the first two work, the third stays off until `wiring confirm`.
+- [ ] Change the relay pins of a shutter in the sketch: only that shutter stays off until `wiring confirm`.
+- [ ] A sketch with one shutter and `Pairing pairing(19)`: buttons, app and remote work; holding its STOP button 5 s / 10 s starts EZ / AP mode.
+- [ ] `Pairing pairing(9)`: BOOT held 5.5 s and released starts EZ mode; held 10 s is the factory reset, and AP mode opens after the restart. The STOP buttons only stop.
+- [x] (2026-12-27) A shutter with `Buttons{21, 23}`: UP starts it on the release, UP again stops it, DOWN while it goes up reverses it after the pause; the same the other way round.
+- [ ] With `Pairing pairing(21, 23)` as well: hold both 5.5 s / 10 s, also with the second button 2 s later: **no relay clicks**, and EZ / AP mode starts. While the shutter moves: it stops at the first button and stays there.
+
+New in 3.5, **motors disconnected**:
+- [ ] First start after the update from 3.4: `wiring` says "confirmed" for the shutters, with the same polarity; names, travel times and positions are the same.
+- [ ] Add a light line between the two shutters: the shutters work, the light stays off until `wiring confirm`. `status`, `wiring` and the app show shutter, light, shutter.
+- [ ] The light's button: each press switches it, once, also a long one. The app and Home Assistant follow within about a second.
+- [ ] Light on, then a power cut and `restart`: it is off afterwards, and its relay does not click during the start; Home Assistant's history shows no switch-on.
+- [ ] "Close all" in the app: the shutters close, the light stays as it was.
+- [ ] A relay module that switches on LOW: after `set {"lights":[…{"relay":{"active_high":false}}]}` it is off when the app says off, also during the start.
+- [ ] Move the light line to the top and upload: the app shows light, shutter, shutter; names and settings stay with their devices.
+- [ ] A sketch with lights only: the app shows no shutter buttons ("open all") for this board.
+
+## 2. Pairing buttons (with a stopwatch; watch the LED)
+
+With `Pairing pairing(19, 22)`, the two STOP buttons.
 
 | Hold both STOP | Expected | Pass |
 |---|---|---|
@@ -55,9 +77,12 @@ New in 3.3, **motors disconnected**, watching the relay LEDs or a meter:
 | 15 s, release | AP mode (started at 10 s), not restarted | [ ] |
 | one STOP held 12 s | only that shutter stops; no mode change | [ ] |
 | first STOP, the second 2 s later | the gesture counts from the second press | [ ] |
-| release one button at 6 s, keep the other | gesture cancelled; nothing starts | [ ] |
+| release one button at 6 s, keep the other | EZ mode; nothing more until both are released | [ ] |
 | hold both, release both, press both again at once | a new gesture only after both were released | [ ] |
 | UP pressed while the same shutter's STOP is held | ignored | [ ] |
+| in EZ mode: 2 s, release | the setup ends at 2 s (yellow, then green), back on the saved Wi-Fi | [ ] |
+| in AP mode: 2 s, release | the same | [ ] |
+| new device in its first AP mode: 5.5 s, release | AP mode ends at 2 s, EZ mode starts on the release | [ ] |
 
 After each EZ / AP test: positions, travel times, names, remotes and paired apps are unchanged (`status`, `config`, `clients` on the console).
 
@@ -100,6 +125,7 @@ Android phone, and an iPhone **with** the multicast entitlement (without it, the
 ## 6. Control and sync
 
 - [ ] Open / stop / close per shutter and for "all", from Home, Device, Room, Shutter Control.
+- [ ] Switch a light from Home, Device and Room, at home and with the phone on mobile data.
 - [ ] Drag to 40 %: the shutter stops near 40 % of its travel; the app shows "estimated".
 - [ ] Physical buttons and the RF remote update the app within about a second.
 - [ ] Two phones at once: both show the same state; commands from either work.

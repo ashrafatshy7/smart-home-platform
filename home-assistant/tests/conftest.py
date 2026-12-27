@@ -29,6 +29,11 @@ def channel(ch: int, position: int = 100, **more: Any) -> dict[str, Any]:
     }
 
 
+def light(ch: int, on: bool = False, **more: Any) -> dict[str, Any]:
+    """One light as the controller reports it."""
+    return {"ch": ch, "name": f"Light {ch}", "cap": "onoff", "on": on, **more}
+
+
 def device(device_id: str = DEVICE, **more: Any) -> dict[str, Any]:
     """One controller as the server lists it."""
     return {

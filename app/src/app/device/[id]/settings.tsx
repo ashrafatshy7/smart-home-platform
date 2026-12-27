@@ -13,12 +13,11 @@ import { cloudErrorText } from '../../../lib/cloud/errors';
 import { haptic } from '../../../lib/haptics';
 import { deviceManager } from '../../../lib/net/manager';
 import { RequestError } from '../../../lib/protocol/connection';
-import { cleanName, DEVICE_NAME_BYTES, SHUTTER_NAME_BYTES } from '../../../lib/text';
+import { changedNames, type ChannelEdit, type DeviceSettingsData, editsFrom, inOrder, renameRequests, settingsPatches, type ShutterEdit } from '../../../lib/settings';
+import { cleanName, DEVICE_NAME_BYTES } from '../../../lib/text';
 import { useApp } from '../../../state/store';
 import { space, useTheme } from '../../../theme';
 
-type ShutterSettings = { name: string; travel_up_s: number; travel_down_s: number };
-type DeviceSettingsData = { device?: { name?: string }; led?: { brightness?: number }; provisioning?: { pairing_window_s?: number }; shutters?: ShutterSettings[] };
 type ClientInfo = { clientId: string; name: string; self: boolean };
 
 const LED_LEVELS = { off: 0, low: 40, mid: 120, high: 255 } as const;
@@ -39,7 +38,11 @@ export default function DeviceSettings() {
   const online = useApp((s) => s.status[id] === 'online') && !remote;
   const [data, setData] = useState<DeviceSettingsData | null>(null);
   const [name, setName] = useState('');
-  const [shutters, setShutters] = useState<{ name: string; up: string; down: string }[]>([]);
+  const [edits, setEdits] = useState<ChannelEdit[]>([]);
+  // In the order the device reports, which can arrive after the settings.
+  const reported = useApp((s) => s.live[id]?.channels);
+  const channels = inOrder(edits, reported ?? []);
+  const shutters = channels.filter((e): e is ShutterEdit => e.cap === 'cover');
   const [led, setLed] = useState<LedLevel>('mid');
   const [clients, setClients] = useState<ClientInfo[]>([]);
   const [saving, setSaving] = useState(false);
@@ -51,7 +54,7 @@ export default function DeviceSettings() {
       const s = r.settings as DeviceSettingsData;
       setData(s);
       setName(s.device?.name ?? '');
-      setShutters((s.shutters ?? []).map((x) => ({ name: x.name, up: String(x.travel_up_s), down: String(x.travel_down_s) })));
+      setEdits(editsFrom(s));
       setLed(nearestLevel(s.led?.brightness ?? 120));
       const cl = await deviceManager.request(id, 'clients');
       setClients((cl.clients as ClientInfo[]) ?? []);
@@ -78,19 +81,17 @@ export default function DeviceSettings() {
     setMessage(null);
     try {
       const devName = cleanName(name, DEVICE_NAME_BYTES);
-      const channels = shutters.map((s, i) => ({ ch: i + 1, name: cleanName(s.name, SHUTTER_NAME_BYTES) })).filter((x) => x.name);
-      await deviceManager.request(id, 'rename', { name: devName, channels });
-      const patch = {
-        led: { brightness: LED_LEVELS[led] },
-        shutters: shutters.map((s) => ({ travel_up_s: Number(s.up.replace(',', '.')), travel_down_s: Number(s.down.replace(',', '.')) })),
-      };
-      await deviceManager.request(id, 'set_settings', { patch });
+      const brightness = led === nearestLevel(data.led?.brightness ?? 120) ? undefined : LED_LEVELS[led];
+      for (const r of renameRequests(devName === data.device?.name ? undefined : devName, changedNames(data, edits))) await deviceManager.request(id, 'rename', r);
+      for (const patch of settingsPatches(data, brightness, edits)) await deviceManager.request(id, 'set_settings', { patch });
       deviceManager.renamed(id, devName);
       haptic.success();
       setMessage({ tone: 'default', text: t('common.saved') });
       await load();
     } catch (e) {
       fail(e);
+      // A part may have been saved. The next save compares with what the device has now.
+      await deviceManager.request(id, 'get_settings').then((r) => setData(r.settings as DeviceSettingsData), () => undefined);
     } finally {
       setSaving(false);
     }
@@ -130,6 +131,9 @@ export default function DeviceSettings() {
     }
   };
 
+  const label = (e: ChannelEdit) => t(e.cap === 'onoff' ? 'added.light' : 'added.shutter', { n: e.ch });
+  const edit = (e: ChannelEdit, change: Partial<Omit<ShutterEdit, 'cap' | 'ch'>>) => setEdits((p) => p.map((x) => (x.ch === e.ch && x.cap === e.cap ? { ...x, ...change } : x)));
+
   return (
     <Screen footer={online && data ? <Button title={t('common.save')} onPress={() => void save()} loading={saving} /> : undefined}>
       {!online ? <Notice text={!device.paired ? t('deviceSettings.notPaired') : remote ? t('deviceSettings.remoteOnly') : t('device.offlineBody')} /> : null}
@@ -141,31 +145,33 @@ export default function DeviceSettings() {
         <>
           <Section title={t('deviceSettings.general')}>
             <Field label={t('added.deviceName')} value={name} onChangeText={setName} />
-            {shutters.map((s, i) => (
-              <Field key={i} label={t('added.shutter', { n: i + 1 })} value={s.name} onChangeText={(v) => setShutters((p) => p.map((x, k) => (k === i ? { ...x, name: v } : x)))} />
+            {channels.map((e) => (
+              <Field key={e.ch} label={label(e)} value={e.name} onChangeText={(name) => edit(e, { name })} />
             ))}
           </Section>
 
-          <Section title={t('deviceSettings.travel')}>
-            {shutters.map((s, i) => (
-              <View key={i} style={{ gap: space.xs }}>
-                <Text variant="caption" color={c.textMuted}>
-                  {s.name || t('added.shutter', { n: i + 1 })}
-                </Text>
-                <View style={{ flexDirection: 'row', gap: space.md }}>
-                  <View style={{ flex: 1 }}>
-                    <Field label={t('deviceSettings.travelUp')} value={s.up} keyboardType="decimal-pad" onChangeText={(v) => setShutters((p) => p.map((x, k) => (k === i ? { ...x, up: v } : x)))} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Field label={t('deviceSettings.travelDown')} value={s.down} keyboardType="decimal-pad" onChangeText={(v) => setShutters((p) => p.map((x, k) => (k === i ? { ...x, down: v } : x)))} />
+          {shutters.length > 0 ? (
+            <Section title={t('deviceSettings.travel')}>
+              {shutters.map((s) => (
+                <View key={s.ch} style={{ gap: space.xs }}>
+                  <Text variant="caption" color={c.textMuted}>
+                    {s.name || label(s)}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: space.md }}>
+                    <View style={{ flex: 1 }}>
+                      <Field label={t('deviceSettings.travelUp')} value={s.up} keyboardType="decimal-pad" onChangeText={(up) => edit(s, { up })} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Field label={t('deviceSettings.travelDown')} value={s.down} keyboardType="decimal-pad" onChangeText={(down) => edit(s, { down })} />
+                    </View>
                   </View>
                 </View>
-              </View>
-            ))}
-            <Text variant="caption" color={c.textFaint}>
-              {t('deviceSettings.travelHint')}
-            </Text>
-          </Section>
+              ))}
+              <Text variant="caption" color={c.textFaint}>
+                {t('deviceSettings.travelHint')}
+              </Text>
+            </Section>
+          ) : null}
 
           <Section title={t('deviceSettings.led')}>
             <Segmented<LedLevel>
@@ -180,25 +186,27 @@ export default function DeviceSettings() {
             />
           </Section>
 
-          <Section title={t('deviceSettings.calibrate')}>
-            <Group>
-              {shutters.flatMap((s, i) => [
-                <ListRow
-                  key={`o${i}`}
-                  title={`${s.name || t('added.shutter', { n: i + 1 })}: ${t('deviceSettings.calibrateOpen')}`}
-                  onPress={() => deviceManager.request(id, 'calibrate', { ch: i + 1, position: 100 }).then(() => haptic.success(), fail)}
-                />,
-                <ListRow
-                  key={`c${i}`}
-                  title={`${s.name || t('added.shutter', { n: i + 1 })}: ${t('deviceSettings.calibrateClosed')}`}
-                  onPress={() => deviceManager.request(id, 'calibrate', { ch: i + 1, position: 0 }).then(() => haptic.success(), fail)}
-                />,
-              ])}
-            </Group>
-            <Text variant="caption" color={c.textFaint}>
-              {t('deviceSettings.calibrateHint')}
-            </Text>
-          </Section>
+          {shutters.length > 0 ? (
+            <Section title={t('deviceSettings.calibrate')}>
+              <Group>
+                {shutters.flatMap((s) => [
+                  <ListRow
+                    key={`o${s.ch}`}
+                    title={`${s.name || label(s)}: ${t('deviceSettings.calibrateOpen')}`}
+                    onPress={() => deviceManager.request(id, 'calibrate', { ch: s.ch, position: 100 }).then(() => haptic.success(), fail)}
+                  />,
+                  <ListRow
+                    key={`c${s.ch}`}
+                    title={`${s.name || label(s)}: ${t('deviceSettings.calibrateClosed')}`}
+                    onPress={() => deviceManager.request(id, 'calibrate', { ch: s.ch, position: 0 }).then(() => haptic.success(), fail)}
+                  />,
+                ])}
+              </Group>
+              <Text variant="caption" color={c.textFaint}>
+                {t('deviceSettings.calibrateHint')}
+              </Text>
+            </Section>
+          ) : null}
 
           <Section title={t('deviceSettings.apps')}>
             <Group>

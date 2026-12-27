@@ -25,7 +25,7 @@ const pkg = { name: 'with-smarthome', version: '1.0.0' };
 const DEFAULTS = {
   multicast: false,
   personalTeam: false,
-  localNetworkPermission: 'Allow $(PRODUCT_NAME) to find and control your shutter controllers on your home network.',
+  localNetworkPermission: 'Allow $(PRODUCT_NAME) to find and control your devices on your home network.',
   bonjourServices: ['_smarthome._tcp', '_http._tcp'],
 };
 

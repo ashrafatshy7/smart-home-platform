@@ -1,11 +1,14 @@
 // Shared building blocks. Layout uses logical sides (start/end) so it mirrors
 // correctly in Hebrew and Arabic.
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { type ComponentProps, type ReactNode, useState } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
+  KeyboardAvoidingView,
   Pressable,
+  type PressableProps,
   ScrollView,
   type StyleProp,
   StyleSheet,
@@ -67,13 +70,16 @@ export function Screen({
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const header = useHeaderHeight();
   const content = (
     <View style={[styles.screenInner, padded && { paddingHorizontal: space.lg }, { paddingBottom: footer ? space.lg : insets.bottom + space.xl }]}>
       {children}
     </View>
   );
+  // The space the footer keeps free for the home indicator goes behind the keyboard.
+  const offset = footer ? header - insets.bottom : header;
   return (
-    <View style={{ flex: 1, backgroundColor: c.bg }}>
+    <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={offset} style={{ flex: 1, backgroundColor: c.bg }}>
       {scroll ? (
         <ScrollView contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1 }}>
           {content}
@@ -86,11 +92,21 @@ export function Screen({
           {footer}
         </View>
       ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
-export function Card({ children, style, onPress }: { children: ReactNode; style?: StyleProp<ViewStyle>; onPress?: () => void }) {
+export function Card({
+  children,
+  style,
+  onPress,
+  accessibility,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  onPress?: () => void;
+  accessibility?: Pick<PressableProps, 'accessibilityRole' | 'accessibilityLabel' | 'accessibilityState'>; // when it is not a plain button
+}) {
   const { c, dark } = useTheme();
   const scale = useSharedValue(1);
   const anim = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -105,6 +121,7 @@ export function Card({ children, style, onPress }: { children: ReactNode; style?
     <Animated.View style={anim}>
       <Pressable
         accessibilityRole="button"
+        {...accessibility}
         onPressIn={() => (scale.value = withSpring(0.98, { damping: 20, stiffness: 400 }))}
         onPressOut={() => (scale.value = withSpring(1, { damping: 20, stiffness: 400 }))}
         onPress={() => {
@@ -456,6 +473,7 @@ export const DEVICE_ICONS: Record<DeviceIcon, ComponentProps<typeof MaterialComm
   bed: 'bed-outline',
   sofa: 'sofa-outline',
   kitchen: 'silverware-fork-knife',
+  light: 'lightbulb-outline',
 };
 
 export function IconPicker({ value, onChange }: { value: DeviceIcon; onChange: (v: DeviceIcon) => void }) {

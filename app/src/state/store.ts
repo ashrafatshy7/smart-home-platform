@@ -6,11 +6,14 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import type { ConnStatus } from '../lib/protocol/connection';
-import type { DeviceState } from '../lib/protocol/types';
+import { type DeviceState, kindsOf } from '../lib/protocol/types';
 import { deleteOldSecrets } from './secure';
 
-export const ICONS = ['blinds', 'window', 'door', 'sun', 'home', 'bed', 'sofa', 'kitchen'] as const;
+export const ICONS = ['blinds', 'window', 'door', 'sun', 'home', 'bed', 'sofa', 'kitchen', 'light'] as const;
 export type DeviceIcon = (typeof ICONS)[number];
+
+// Of a new device, until the user chooses another one.
+export const defaultIcon = (has: ReturnType<typeof kindsOf>): DeviceIcon => (has.lights && !has.shutters ? 'light' : 'blinds');
 
 export type Device = {
   deviceId: string;
@@ -163,3 +166,9 @@ export const useApp = create<AppState>()(
 );
 
 export const deviceList = (s: AppState) => Object.values(s.devices).sort((a, b) => a.addedAt - b.addedAt);
+
+// The devices with a shutter: only for them is there anything to open, close and stop.
+export const shutterDevices = (s: AppState) =>
+  deviceList(s)
+    .filter((d) => kindsOf(d.capabilities, s.live[d.deviceId]?.channels).shutters)
+    .map((d) => d.deviceId);

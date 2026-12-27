@@ -1,6 +1,6 @@
 # Smart Home for Home Assistant
 
-Adds the shutters of your Smart Home account to Home Assistant. Open, close, stop, set a position, and see every movement as it happens, also when somebody uses the app, the remote control or the wall buttons.
+Adds the shutters and lights of your Smart Home account to Home Assistant. Open, close, stop, set a position, switch a light, and see every change as it happens, also when somebody uses the app, the remote control or the wall buttons.
 
 Needs Home Assistant 2026.11 or newer.
 
@@ -10,13 +10,29 @@ Needs Home Assistant 2026.11 or newer.
 2. **Settings → Devices & services → Add integration → Smart Home**.
 3. Enter the e-mail and password of the Smart Home app.
 
-All controllers of the account appear by themselves, and so do those you add or remove in the app later. Adding a controller to the account, names and travel times are done in the app.
+All controllers of the account appear by themselves, and so do those you add or remove in the app later. A controller can have shutters, lights or both. Adding a controller to the account, names and travel times are done in the app.
 
 ## Good to know
 
 - The position is calculated from the travel time. After a power cut it can be unknown until the shutter has run to an end once; Home Assistant then shows *Unknown*, and all buttons work.
-- A shutter is *unavailable* while its controller or the server has no connection. A command that could not be delivered is not sent again later.
+- A light is off after a power cut, and after every restart of its controller.
+- A shutter or light is *unavailable* while its controller or the server has no connection. A command that could not be delivered is not sent again later.
+- When a controller gets another shutter or light, it appears by itself. One that the controller no longer has stays as *unavailable*, also when its number is now a light instead of a shutter. After the next start of Home Assistant you can delete it in its settings.
 - To end the access of Home Assistant, delete the integration's entry, or change your password in the app.
+
+## The order on the screen
+
+A controller has an order of its own, for example shutter, light, shutter; the app shows it. The integration adds the shutters in this order, and the lights in this order. More is not in its hands: shutters and lights are two different kinds of entity in Home Assistant, and the pages that Home Assistant makes by itself, such as the page of a device, sort by name or by kind.
+
+For the exact order, put an *Entities* card on a dashboard of your own and list them the way you want them. They stay like that:
+
+```yaml
+type: entities
+entities:
+  - cover.living_room_shutter_1
+  - light.living_room_light_3
+  - cover.living_room_shutter_2
+```
 
 ## Your data
 

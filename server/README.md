@@ -20,7 +20,7 @@ Needs Node.js 22 or newer, a Supabase project and an MQTT broker, one of each fo
 1. Write the addresses and logins into `.env.development` and `.env.production` (`.env.example` explains the six values). These files are not in git. On a hosting service, put the same names on its settings page instead.
 2. `npm install`
 3. `npm run dev` runs the server on this computer with the development values. On the real server: `npm run build`, then `npm start`.
-4. Write the address of each Express server into `esp32c6/shutter_controller/src/cloud/CloudServer.h`.
+4. Write the address of each Express server into `esp32c6/smart_home_controller/src/cloud/CloudServer.h`.
 
 The code is the same in both environments and the data is completely separate. A token of one is not accepted by the other. Connections are always encrypted: the server does not start with an MQTT address that is not `mqtts://`, production refuses requests that did not come over https, and the server never uses a remote database without a trusted certificate. Production also accepts only controllers from the factory list.
 
@@ -100,10 +100,14 @@ JSON over HTTPS. Errors are `{"error":"<code>"}`. Everything except `auth/*` and
 | `GET /v1/devices`, `GET /v1/devices/:id` | with `online` and the last `state` |
 | `PATCH /v1/devices/:id` | any of `{name, icon, favorite, roomId}` |
 | `DELETE /v1/devices/:id` | removes it from the account and ends its access to the broker |
-| `POST /v1/devices/:id/commands` | `{channel: 1…n or "all", action: "open"\|"close"\|"stop"}` or `{channel, action: "position", position: 0…100}` → `202`, or `409 device_offline` |
+| `POST /v1/devices/:id/commands` | for a shutter `{channel: 1…32 or "all", action: "open"\|"close"\|"stop"}` or `{channel, action: "position", position: 0…100}`, for a light `{channel, action: "on"\|"off"}` → `202`, `400 bad_channel` or `409 device_offline`. `"all"` is every shutter and never a light |
 | `POST /v1/devices/bind-token` | `{deviceId}` → permission to add this one device, valid for 10 minutes |
 | `GET/POST /v1/rooms`, `PATCH/DELETE /v1/rooms/:id` | `{name, icon, position}` |
-| `GET /v1/live` (WebSocket) | first message `{"type":"auth","token":"<accessToken>"}`, then `{"type":"state", deviceId, online, state}` on every change of a shutter, and `{"type":"changed"}` when devices or rooms were added, changed or removed (read the lists again). `{"type":"ping"}` comes every 30 s. Closes with code 4401 when the token ends |
+| `GET /v1/live` (WebSocket) | first message `{"type":"auth","token":"<accessToken>"}`, then `{"type":"state", deviceId, online, state}` on every change of a shutter or a light, and `{"type":"changed"}` when devices or rooms were added, changed or removed (read the lists again). `{"type":"ping"}` comes every 30 s. Closes with code 4401 when the token ends |
+
+### Channels
+
+A channel of a controller is a shutter (`"cap":"cover"`, or no `cap` from firmware before 3.4) or a light (`"cap":"onoff"`). `state.channels` is exactly what the controller reported, and its order is the one to show: it is the order of the lines in the firmware's sketch, not that of the numbers. `ch` is the number of a channel, 1 to 32; the numbers may have gaps. `channels` of a device is the highest one.
 
 ### Adding a controller
 

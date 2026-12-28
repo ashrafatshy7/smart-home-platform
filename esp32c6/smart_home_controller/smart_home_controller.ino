@@ -56,7 +56,7 @@ using sc::Relay;
 // HIGH switches every relay on: use high-level trigger relay modules only. Which pins can be
 // used: README.md.
 static Shutter shutter1(1, Relays{0, 1}, Buttons{18, 19, 20});
-static Light light1(3, Relay{3}, Button{6});
+static Light light1(3, Relay{7}, Button{6});
 static Shutter shutter2(2, Relays{10, 11}, Buttons{21, 23});
 
 // The buttons that start the Wi-Fi setup of this board: one GPIO, or two that are held

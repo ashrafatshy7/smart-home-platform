@@ -72,7 +72,7 @@ src/
   mqtt/               the broker: accounts, topics, commands, reports
   database/           connection, transactions, migrations
   config/             settings from .env
-  shared/             passwords and hashes, error codes, common fields
+  shared/             passwords and hashes, error codes, common fields, limits
 migrations/           the database tables, one SQL file for each change
 certs/                the certificate authorities of Supabase (public)
 home-assistant/       for development: the MQTT broker and the https address, in Home Assistant
@@ -95,7 +95,7 @@ To add something: a new folder in `modules/`, a `routes/x.routes.ts`, one line i
 
 ## Interface
 
-JSON over HTTPS. Errors are `{"error":"<code>"}`. Send `Authorization: Bearer <accessToken>` except when registering, logging in, refreshing, requesting or completing password recovery, or calling `/v1/bind`. WebSocket authentication uses the first message.
+JSON over HTTPS. Errors are `{"error":"<code>"}`. Passwords are checked two at a time; one that waits longer than 8 seconds gets `503 temporarily_unavailable`. Send `Authorization: Bearer <accessToken>` except when registering, logging in, refreshing, requesting or completing password recovery, or calling `/v1/bind`. WebSocket authentication uses the first message.
 
 | Request | |
 |---|---|

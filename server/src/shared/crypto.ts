@@ -1,14 +1,24 @@
 import { createHash, randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from 'node:crypto';
 
+import { limiter } from './limiter.js';
+
 // scrypt with OWASP's 32 MiB parameter set.
 const N = 2 ** 15;
 const R = 8;
 const P = 3;
 const KEY_LEN = 32;
 
+// Node has 4 threads for slow work, and checking the token of every request needs
+// one too. Passwords use at most half of them, so many sign-ins at once do not hold
+// up everybody else. The app gives up after 12 s: a later start would be for nobody.
+const inTurn = limiter(2, 8000);
+
 const derive = (password: string, salt: Buffer, len: number, o: ScryptOptions) =>
-  new Promise<Buffer>((resolve, reject) =>
-    scrypt(password.normalize('NFKC'), salt, len, o, (err, key) => (err ? reject(err) : resolve(key))),
+  inTurn(
+    () =>
+      new Promise<Buffer>((resolve, reject) =>
+        scrypt(password.normalize('NFKC'), salt, len, o, (err, key) => (err ? reject(err) : resolve(key))),
+      ),
   );
 
 export async function hashPassword(password: string): Promise<string> {

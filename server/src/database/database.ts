@@ -63,6 +63,13 @@ export function reopenAtOnce(db: Pick<Database, 'on' | 'query' | 'ending'>) {
 export async function transaction<T>(db: Database, fn: (tx: pg.PoolClient) => Promise<T>): Promise<T> {
   const tx = await db.connect();
   let discard = false;
+  // The pool listens for errors only while it holds the connection. Without this, one
+  // lost between two queries would end the whole program.
+  const lost = (e: Error) => {
+    discard = true;
+    console.error('database:', e.message);
+  };
+  tx.on('error', lost);
   try {
     await tx.query('BEGIN');
     const v = await fn(tx);
@@ -72,6 +79,7 @@ export async function transaction<T>(db: Database, fn: (tx: pg.PoolClient) => Pr
     await tx.query('ROLLBACK').catch(() => { discard = true; });
     throw e;
   } finally {
+    tx.off('error', lost);
     tx.release(discard);
   }
 }

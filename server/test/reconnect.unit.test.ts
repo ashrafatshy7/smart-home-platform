@@ -3,7 +3,7 @@ import { type AddressInfo, createServer, type Socket } from 'node:net';
 import mqtt from 'mqtt';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type Database, reopenAtOnce } from '../src/database/database.js';
+import { type Database, reopenAtOnce, transaction } from '../src/database/database.js';
 import { reconnectAtOnce, reconnectOptions } from '../src/mqtt/reconnect.js';
 
 afterEach(() => void vi.restoreAllMocks());
@@ -58,6 +58,26 @@ describe('a lost broker connection', () => {
 });
 
 describe('a lost database connection', () => {
+  it('fails only the transaction that was using it', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let connected = true;
+    const query = vi.fn(async () => { if (!connected) throw new Error('not queryable'); });
+    const tx = Object.assign(new EventEmitter(), { query, release: vi.fn() });
+    const db = { connect: async () => tx } as unknown as Database;
+    await expect(transaction(db, async (q) => {
+      connected = false;
+      tx.emit('error', new Error('terminating connection')); // throws when nobody listens
+      await q.query('SELECT 1');
+    })).rejects.toThrow('not queryable');
+    expect(logged).toHaveBeenCalledWith('database:', 'terminating connection');
+    expect(tx.release).toHaveBeenCalledExactlyOnceWith(true);
+    expect(tx.listenerCount('error')).toBe(0);
+
+    connected = true;
+    await transaction(db, async () => undefined);
+    expect(tx.release).toHaveBeenLastCalledWith(false);
+  });
+
   it('is opened again at once, by one attempt at a time, until it works', async () => {
     vi.useFakeTimers();
     try {

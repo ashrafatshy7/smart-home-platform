@@ -1,18 +1,7 @@
 {
   "config": {
     "receiver": true,
-    "devices": [
-      {
-        "kind": "shutter",
-        "number": 1,
-        "up": 2,
-        "down": null,
-        "buttons": "three",
-        "btnUp": null,
-        "btnStop": null,
-        "btnDown": null
-      }
-    ],
+    "devices": [],
     "pairing": [
       {
         "type": "boot"
